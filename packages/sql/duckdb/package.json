@@ -67,8 +67,5 @@
   },
   "peerDependencies": {
     "effect": "workspace:^"
-  },
-  "dependencies": {
-    "@duckdb/node-api": "^2.0.1-r.1"
   }
 }
