@@ -43,6 +43,7 @@
       "@effect/platform-node-shared",
       "@effect/sql-clickhouse",
       "@effect/sql-d1",
+      "@effect/sql-duckdb",
       "@effect/sql-libsql",
       "@effect/sql-mssql",
       "@effect/sql-mysql2",
