@@ -8,6 +8,14 @@ An Effect SQL client for [DuckDB](https://duckdb.org), built on the [`@duckdb/no
 npm install effect @effect/sql-duckdb
 ```
 
+## Type mapping
+
+DuckDB types are converted to JavaScript with an explicit contract: `js`,
+`json` and `raw` result representations, type-driven parameter binding, and a
+validated encoding table for `Date`, arrays, structs, `DECIMAL`, `UUID`, `BLOB`
+and the rest. See [TYPES.md](./TYPES.md) for the full table, the known
+limitations, and the `SqlSchema` guidance.
+
 ## Links
 
 - [Website](https://effect.website): documentation, guides, and news.

@@ -15,12 +15,19 @@ import { Effect } from "effect"
 
 const { DuckdbCodecError, decodeValue, deduplicatedColumnNames, encodeValue, inferValueType } = DuckdbTypeCodec
 
-const assertCodecError = (evaluate: () => unknown, reason: "InvalidValue" | "MissingType" | "UnsupportedType"): void => {
+const assertCodecError = (
+  evaluate: () => unknown,
+  reason: "InvalidValue" | "MissingType" | "UnsupportedType"
+): void => {
   try {
     evaluate()
   } catch (error) {
     assert.isTrue(error instanceof DuckdbCodecError, `expected a DuckdbCodecError, received ${String(error)}`)
-    assert.strictEqual((error as DuckdbCodecError).reason, reason, (error as DuckdbCodecError).message)
+    assert.strictEqual(
+      (error as DuckdbTypeCodec.DuckdbCodecError).reason,
+      reason,
+      (error as DuckdbTypeCodec.DuckdbCodecError).message
+    )
     return
   }
   assert.fail("expected a DuckdbCodecError")
@@ -61,12 +68,22 @@ const encodeCases: ReadonlyArray<EncodeCase> = [
   { name: "double", value: 2.5, type: Duckdb.DOUBLE, expected: 2.5 },
   {
     name: "decimal from string",
-    value: "12345.6789",
+    value: "12345678901234.5678",
     type: Duckdb.DECIMAL(18, 4),
     expected: Duckdb.decimalValue(123456789012345678n, 18, 4)
   },
-  { name: "decimal from number", value: 12.34, type: Duckdb.DECIMAL(10, 2), expected: Duckdb.decimalValue(1234n, 10, 2) },
-  { name: "decimal from scaled bigint", value: 1234n, type: Duckdb.DECIMAL(10, 2), expected: Duckdb.decimalValue(1234n, 10, 2) },
+  {
+    name: "decimal from number",
+    value: 12.34,
+    type: Duckdb.DECIMAL(10, 2),
+    expected: Duckdb.decimalValue(1234n, 10, 2)
+  },
+  {
+    name: "decimal from scaled bigint",
+    value: 1234n,
+    type: Duckdb.DECIMAL(10, 2),
+    expected: Duckdb.decimalValue(1234n, 10, 2)
+  },
   { name: "varchar", value: "duck", type: Duckdb.VARCHAR, expected: "duck" },
   { name: "varchar from number", value: 42, type: Duckdb.VARCHAR, expected: "42" },
   { name: "enum", value: "duck", type: Duckdb.ENUM(["duck", "goose"]), expected: "duck" },
@@ -77,7 +94,12 @@ const encodeCases: ReadonlyArray<EncodeCase> = [
     expected: Duckdb.blobValue(new Uint8Array([1, 2]))
   },
   { name: "bit from string", value: "101", type: Duckdb.BIT, expected: Duckdb.bitValue("101") },
-  { name: "bit from booleans", value: [true, false, true], type: Duckdb.BIT, expected: Duckdb.bitValue([true, false, true]) },
+  {
+    name: "bit from booleans",
+    value: [true, false, true],
+    type: Duckdb.BIT,
+    expected: Duckdb.bitValue([true, false, true])
+  },
   {
     name: "date from Date",
     value: new Date("2024-01-02T00:00:00.000Z"),
@@ -310,7 +332,7 @@ describe("DuckdbTypeCodec", () => {
       )
       assert.strictEqual(decodeValue(Duckdb.variantValue("hello"), Duckdb.VARIANT), "hello")
       assert.isNull(decodeValue(null, Duckdb.SQLNULL))
-      assert.strictEqual(decodeValue('{"k":1}', Duckdb.VARCHAR), '{"k":1}')
+      assert.strictEqual(decodeValue("{\"k\":1}", Duckdb.VARCHAR), "{\"k\":1}")
     }))
 
   it.effect("round-trips the JavaScript representation through the codec", () =>

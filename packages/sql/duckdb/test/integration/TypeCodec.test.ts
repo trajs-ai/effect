@@ -26,13 +26,15 @@ const canonical = (value: unknown): unknown => {
   return value
 }
 
+type Constructor = new(...args: Array<never>) => unknown
+
 interface TypeCase {
   readonly name: string
   readonly sqlType: string
   readonly value: unknown
   readonly js: unknown
   readonly json: unknown
-  readonly rawClass?: Function
+  readonly rawClass?: unknown
   readonly assertJson?: (value: unknown) => void
 }
 
@@ -177,9 +179,9 @@ const typeCases: ReadonlyArray<TypeCase> = [
   {
     name: "JSON",
     sqlType: "JSON",
-    value: '{"k":1}',
-    js: '{"k":1}',
-    json: '{"k":1}'
+    value: "{\"k\":1}",
+    js: "{\"k\":1}",
+    json: "{\"k\":1}"
   }
 ]
 
@@ -214,7 +216,7 @@ describe("TypeCodec integration", () => {
             continue
           }
           if (representation === "raw" && typeCase.rawClass !== undefined) {
-            assert.instanceOf(actual, typeCase.rawClass, `${typeCase.name}: raw`)
+            assert.instanceOf(actual, typeCase.rawClass as Constructor, `${typeCase.name}: raw`)
             continue
           }
           assert.deepStrictEqual(canonical(actual), canonical(typeCase.js), `${typeCase.name}: ${representation}`)
@@ -247,7 +249,7 @@ describe("TypeCodec integration", () => {
             }),
           { resultRepresentation: representation }
         )
-        assert.deepStrictEqual(result.description, [{ column_type: '"NULL"' }], representation)
+        assert.deepStrictEqual(result.description, [{ column_type: "\"NULL\"" }], representation)
         assert.deepStrictEqual(result.rows, [{ x: null }], representation)
       }
     }))
@@ -255,9 +257,9 @@ describe("TypeCodec integration", () => {
   it.effect("uses the parameter type from a cast instead of rejecting a Date", () =>
     withClient((client) =>
       Effect.gen(function*() {
-        const rows = yield* client`select ${
-          new Date("2024-01-02T03:04:05.000Z")
-        }::date as d, ${new Date("2024-01-02T03:04:05.000Z")}::timestamp as ts`
+        const rows = yield* client`select ${new Date("2024-01-02T03:04:05.000Z")}::date as d, ${new Date(
+          "2024-01-02T03:04:05.000Z"
+        )}::timestamp as ts`
         assert.deepStrictEqual(rows, [{
           d: new Date("2024-01-02T00:00:00.000Z"),
           ts: new Date("2024-01-02T03:04:05.000Z")
@@ -370,10 +372,12 @@ describe("TypeCodec integration", () => {
               yield* client.unsafe("create table t(v integer)")
               yield* client.unsafe("insert into t select * from range(5)")
               const rows = yield* client`select count(*) as c from t`
-              return (rows[0] as { c: bigint }).c
+              return String((rows[0] as { c: unknown }).c)
             }),
           { resultRepresentation: representation }
         ))
-      assert.deepStrictEqual(counts, [5n, 5n, 5n])
+      // The SQL and the row count are identical; only the representation of
+      // COUNT(*) (a BIGINT) differs: bigint in js, a string in json, bigint in raw.
+      assert.deepStrictEqual(counts, ["5", "5", "5"])
     }))
 })
