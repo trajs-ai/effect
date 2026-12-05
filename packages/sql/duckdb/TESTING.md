@@ -396,13 +396,13 @@ file PRs to `feat/duckdb` would have no CI at all.
 
 ### Which file first
 
-| Work                            | First file                                     | First command                          |
-| ------------------------------- | ---------------------------------------------- | -------------------------------------- |
-| compiler / parameters (TRAJS-5) | `test/unit/Compiler.test.ts`                   | `pnpm --dir packages/sql/duckdb test`  |
-| type codec (TRAJS-6)            | `test/integration/TypeCodec.test.ts`           | same                                   |
-| error classification (TRAJS-8)  | `test/integration/ErrorClassification.test.ts` | same                                   |
-| public type shape               | `typetest/DuckdbClient.tst.ts`                 | `pnpm test-types`                      |
-| throughput                      | `benchmark/Throughput.bench.ts`                | `pnpm --dir packages/sql/duckdb bench` |
+| Work                            | First file                                                           | First command                          |
+| ------------------------------- | -------------------------------------------------------------------- | -------------------------------------- |
+| compiler / parameters (TRAJS-5) | `test/unit/Compiler.test.ts`                                         | `pnpm --dir packages/sql/duckdb test`  |
+| type codec (TRAJS-6)            | `test/unit/TypeCodec.test.ts` + `test/integration/TypeCodec.test.ts` | same                                   |
+| error classification (TRAJS-8)  | `test/integration/ErrorClassification.test.ts`                       | same                                   |
+| public type shape               | `typetest/DuckdbClient.tst.ts`                                       | `pnpm test-types`                      |
+| throughput                      | `benchmark/Throughput.bench.ts`                                      | `pnpm --dir packages/sql/duckdb bench` |
 
 ### Example: first failing test per task
 

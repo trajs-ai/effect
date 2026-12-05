@@ -32,6 +32,8 @@ import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
 import { ConnectionError, SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
+import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
+import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const ATTR_DB_NAMESPACE = "db.namespace"
@@ -142,6 +144,21 @@ export interface DuckdbClientConfig {
    * statements.
    */
   readonly connectionStrategy?: DuckdbConnectionStrategy | undefined
+  /**
+   * Row representation for query results (default: `"js"`).
+   *
+   * **Details**
+   *
+   * - `"js"`: `getRowObjectsJS`, JavaScript built-ins such as `Date`, `bigint`
+   *   and `Uint8Array` (`DECIMAL` is a `number`).
+   * - `"json"`: `getRowObjectsJson`, JSON-safe strings for values that have no
+   *   lossless JSON form, such as `BIGINT`, `DECIMAL` and timestamps.
+   * - `"raw"`: `getRowObjects`, specialized `DuckDB*Value` wrappers.
+   *
+   * The choice only affects how a result is read; the SQL text, parameter
+   * binding and execution path are identical in all three modes.
+   */
+  readonly resultRepresentation?: DuckdbResultRepresentation | undefined
   readonly spanAttributes?: Record<string, unknown> | undefined
   readonly transformResultNames?: ((str: string) => string) | undefined
   readonly transformQueryNames?: ((str: string) => string) | undefined
@@ -170,8 +187,24 @@ export interface DuckdbConnectionProvider {
  * @since 4.0.0
  */
 export type DuckdbConnectionStrategy = (
-  instance: Duckdb.DuckDBInstance
+  instance: Duckdb.DuckDBInstance,
+  options?: DuckdbConnectionStrategyOptions
 ) => Effect.Effect<DuckdbConnectionProvider, SqlError, Scope.Scope>
+
+/**
+ * Options a connection strategy honors when it opens its connections.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.0.0
+ */
+export interface DuckdbConnectionStrategyOptions {
+  /**
+   * Row representation read by the connections this strategy opens. Defaults
+   * to `"js"`; the client passes its own configuration here.
+   */
+  readonly resultRepresentation?: DuckdbResultRepresentation | undefined
+}
 
 interface DuckdbConnection extends Connection {
   readonly isTransaction: () => boolean
@@ -186,8 +219,10 @@ interface DuckdbConnection extends Connection {
  * @since 4.0.0
  */
 export const serializedConnections: DuckdbConnectionStrategy = (
-  instance
-): Effect.Effect<DuckdbConnectionProvider, SqlError, Scope.Scope> => makeConnectionPool(instance, 1)
+  instance,
+  options
+): Effect.Effect<DuckdbConnectionProvider, SqlError, Scope.Scope> =>
+  makeConnectionPool(instance, 1, options?.resultRepresentation ?? "js")
 
 /**
  * Connection strategy that opens `size` connections and leases one per
@@ -203,17 +238,18 @@ export const pooledConnections = (size: number): DuckdbConnectionStrategy => {
   if (!Number.isInteger(size) || size < 1) {
     throw new Error(`DuckdbClient: pool size must be a positive integer, received ${size}`)
   }
-  return (instance) => makeConnectionPool(instance, size)
+  return (instance, options) => makeConnectionPool(instance, size, options?.resultRepresentation ?? "js")
 }
 
 const makeConnectionPool = (
   instance: Duckdb.DuckDBInstance,
-  size: number
+  size: number,
+  representation: DuckdbResultRepresentation
 ): Effect.Effect<DuckdbConnectionProvider, SqlError, Scope.Scope> =>
   Effect.gen(function*() {
     const connections = yield* Effect.forEach(
       Array.from({ length: size }, (_, index) => index),
-      () => makeConnection(instance),
+      () => makeConnection(instance, representation),
       { concurrency: "unbounded" }
     )
     const queue = yield* Queue.unbounded<DuckdbConnection>()
@@ -229,7 +265,8 @@ const makeConnectionPool = (
   })
 
 const makeConnection = (
-  instance: Duckdb.DuckDBInstance
+  instance: Duckdb.DuckDBInstance,
+  representation: DuckdbResultRepresentation
 ): Effect.Effect<DuckdbConnection, SqlError, Scope.Scope> =>
   Effect.gen(function*() {
     const raw = yield* Effect.acquireRelease(
@@ -253,8 +290,24 @@ const makeConnection = (
       transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined
     ) => {
       try {
-        const rows = reader.getRowObjectsJS()
-        return transformRows ? transformRows(rows) : rows
+        const rows = representation === "json"
+          ? reader.getRowObjectsJson()
+          : representation === "raw"
+          ? reader.getRowObjects()
+          : reader.getRowObjectsJS()
+        return transformRows ? transformRows(rows as ReadonlyArray<object>) : rows
+      } finally {
+        reader.closeSync()
+      }
+    }
+
+    const readValues = (reader: Duckdb.DuckDBResultReader) => {
+      try {
+        return representation === "json"
+          ? reader.getRowsJson()
+          : representation === "raw"
+          ? reader.getRows()
+          : reader.getRowsJS()
       } finally {
         reader.closeSync()
       }
@@ -263,7 +316,7 @@ const makeConnection = (
     const run = (sql: string, params: ReadonlyArray<unknown>) =>
       withInterrupt(
         raw,
-        () => raw.runAndReadAll(sql, params as Array<Duckdb.DuckDBValue>),
+        async () => raw.runAndReadAll(sql, await encodeParameters(raw, sql, params)),
         "DuckdbClient: Failed to execute statement",
         "execute"
       ).pipe(Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))))
@@ -277,22 +330,10 @@ const makeConnection = (
         return run(sql, params)
       },
       executeValues(sql, params) {
-        return Effect.map(run(sql, params), (reader) => {
-          try {
-            return reader.getRowsJS()
-          } finally {
-            reader.closeSync()
-          }
-        })
+        return Effect.map(run(sql, params), readValues)
       },
       executeValuesUnprepared(sql, params) {
-        return Effect.map(run(sql, params), (reader) => {
-          try {
-            return reader.getRowsJS()
-          } finally {
-            reader.closeSync()
-          }
-        })
+        return Effect.map(run(sql, params), readValues)
       },
       executeUnprepared(sql, params, transformRows) {
         return Effect.map(run(sql, params), (reader) => readRows(reader, transformRows))
@@ -326,7 +367,11 @@ const withInterrupt = <A>(
         resume(
           Effect.fail(
             new SqlError({
-              reason: new UnknownError({ message, operation, cause })
+              reason: new UnknownError({
+                message: cause instanceof DuckdbCodecError ? cause.message : message,
+                operation,
+                cause
+              })
             })
           )
         )
@@ -340,6 +385,51 @@ const withInterrupt = <A>(
       }
     })
   })
+
+/**
+ * Reads the parameter type DuckDB inferred for each placeholder, so a
+ * `Date`, array, object or `Uint8Array` can be encoded before binding.
+ *
+ * `prepare` can fail for a statement the driver rejects at prepare time; in
+ * that case the values fall back to driver inference and the actual execution
+ * reports the SQL error. A single placeholder whose type cannot be inferred
+ * (`select ? as x`) is left `undefined` for the same fallback.
+ */
+const parameterTypes = async (
+  connection: Duckdb.DuckDBConnection,
+  sql: string,
+  count: number
+): Promise<ReadonlyArray<Duckdb.DuckDBType | undefined> | undefined> => {
+  let prepared: Duckdb.DuckDBPreparedStatement
+  try {
+    prepared = await connection.prepare(sql)
+  } catch {
+    return undefined
+  }
+  try {
+    const types: Array<Duckdb.DuckDBType | undefined> = []
+    for (let index = 1; index <= count; index++) {
+      try {
+        types.push(prepared.parameterType(index))
+      } catch {
+        types.push(undefined)
+      }
+    }
+    return types
+  } finally {
+    prepared.destroySync()
+  }
+}
+
+const encodeParameters = async (
+  connection: Duckdb.DuckDBConnection,
+  sql: string,
+  params: ReadonlyArray<unknown>
+): Promise<Array<Duckdb.DuckDBValue>> => {
+  if (params.length === 0) return []
+  const types = await parameterTypes(connection, sql, params.length)
+  return params.map((value, index) => encodeValue(value, types?.[index]))
+}
 
 const transactionCommand = (sql: string): "begin" | "end" | undefined => {
   const normalized = sql.trimStart().toUpperCase()
@@ -411,7 +501,9 @@ export const make = (
       (instance) => Effect.sync(() => instance.closeSync())
     )
 
-    const provider = yield* (options.connectionStrategy ?? serializedConnections)(instance)
+    const provider = yield* (options.connectionStrategy ?? serializedConnections)(instance, {
+      resultRepresentation: options.resultRepresentation
+    })
 
     if (options.disableInitialPing !== true) {
       yield* Effect.scoped(
