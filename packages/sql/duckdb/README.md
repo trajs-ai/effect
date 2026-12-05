@@ -2,10 +2,51 @@
 
 An Effect SQL client for [DuckDB](https://duckdb.org), built on the [`@duckdb/node-api`](https://duckdb.org/docs/stable/clients/node_neo/overview) library.
 
+See [CAPABILITIES.md](./CAPABILITIES.md) for the DuckDB 2.0 support matrix, the
+upgrade checks and the known limitations. Every TypeScript block below is a
+complete program that `test/docs/Readme.test.ts` runs against a real database.
+
 ## Installation
 
 ```sh
 npm install effect @effect/sql-duckdb
+```
+
+## Quick start
+
+A complete program: open an in-memory database, create a table, insert rows
+and read them back. The client is scoped, so the database closes when the
+program ends.
+
+<!-- example: examples/query.ts -->
+
+```ts
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+
+// Every example in this directory is a complete program: it opens its own
+// database, runs to completion and releases everything when the scope closes.
+// `test/docs/Readme.test.ts` imports `program` and runs it, and README.md
+// embeds the same source.
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+
+    yield* sql`create table people (id integer primary key, name varchar, score double)`
+    yield* sql`insert into people values (${1}, ${"Ada"}, ${9.5}), (${2}, ${"Bob"}, ${7.25})`
+
+    // Row objects keyed by the select-list names.
+    const rows = yield* sql<{ readonly id: number; readonly name: string }>`
+      select id, name from people order by id
+    `
+
+    // Positional rows, when the column names are not needed.
+    const values = yield* sql`select id, score from people order by id`.values
+
+    return { rows, values }
+  })
+)
 ```
 
 ## Type mapping
@@ -51,25 +92,57 @@ One client can reach more than one database. `attach` runs each entry once when
 the client starts, before the first statement, and the attached catalogs are
 shared by every connection the client leases:
 
-```ts
-const layer = DuckdbClient.layer({
-  attach: [
-    { alias: "remote", url: "quack:127.0.0.1:9494", type: "quack", options: { token: "secret" } },
-    { alias: "analytics", url: "/data/analytics.duckdb", type: "duckdb", options: { read_only: true } }
-  ]
-})
+<!-- example: examples/attach.ts -->
 
-// catalog.schema.table — and catalog.schema.schema.table for a nested schema
-yield * sql`select * from remote.finance.reports.q1 join analytics.main.events using (id)`
+```ts
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import * as fs from "node:fs/promises"
+import { tmpdir } from "node:os"
+import * as path from "node:path"
+
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const directory = yield* Effect.acquireRelease(
+      Effect.promise(() => fs.mkdtemp(path.join(tmpdir(), "effect-duckdb-attach-"))),
+      (created) => Effect.promise(() => fs.rm(created, { recursive: true, force: true }))
+    )
+    const analytics = path.join(directory, "analytics.duckdb")
+
+    // `attach` runs once when the client starts, before the first statement,
+    // and every leased connection sees the catalog. Use `catalog.schema.table`
+    // names to reach it; a remote Quack server uses the same shape.
+    const sql = yield* DuckdbClient.make({
+      filename: ":memory:",
+      attach: [{ alias: "analytics", url: analytics, type: "duckdb" }]
+    }).pipe(Effect.provide(Reactivity.layer))
+
+    yield* sql`create table analytics.main.events (id integer, name varchar)`
+    yield* sql`insert into analytics.main.events values (${1}, ${"signup"})`
+    yield* sql`create table local_events (id integer, source varchar)`
+    yield* sql`insert into local_events values (${1}, ${"web"})`
+
+    // The local and attached catalogs are queryable in one statement.
+    return yield* sql`
+      select e.id, e.name, l.source
+      from analytics.main.events e
+      join local_events l using (id)
+    `
+  })
+)
 ```
 
 Supported `type` values are `duckdb`, `sqlite`, `postgres`, `mysql`, `iceberg`,
-`delta` and `quack`. A Quack server is DuckDB 2.0's server mode; it needs a
-token of at least four characters, and read/write access works. Two measured
-limitations matter before choosing it: Quack 2.0.1 rejects **every
-parameterized statement**, and `interrupt()` does not cancel work already
-running on the server. [REMOTE.md](./REMOTE.md) has the full measured matrix,
-the `CONNECT` vs `ATTACH` decision, reconnection behavior and the follow-ups.
+`delta` and `quack`. To reach a Quack server, add
+`{ alias: "remote", url: "quack:127.0.0.1:9494", type: "quack", options: { token: "secret" } }`
+to `attach`; the example above uses a local file so it runs without a server. A
+Quack server is DuckDB 2.0's server mode; it needs a token of at least four
+characters, and read/write access works. Two measured limitations matter before
+choosing it: Quack 2.0.1 rejects **every parameterized statement**, and
+`interrupt()` does not cancel work already running on the server.
+[REMOTE.md](./REMOTE.md) has the full measured matrix, the `CONNECT` vs `ATTACH`
+decision, reconnection behavior and the follow-ups.
 
 ## Errors
 
@@ -79,20 +152,29 @@ and sets `SqlError.isRetryable` from the reason. See
 [ERRORS.md](./ERRORS.md) for the full category → reason → retryability table,
 the fields kept on the cause, and the log-redaction rules.
 
+<!-- example: examples/errors.ts -->
+
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
 import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
 
-const program = Effect.gen(function*() {
-  const sql = yield* DuckdbClient.DuckdbClient
-  return yield* sql`select * from missing_table`
-})
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
 
-const recovered = program.pipe(
-  Effect.catchTag(
-    "SqlError",
-    (error) => error.isRetryable ? Effect.logWarning(`retryable: ${error.message}`) : Effect.logError(error.message)
-  )
+    // DuckDB reports `<Category> Error:` messages; the driver maps them to a
+    // structured `SqlErrorReason` and sets `isRetryable` from the category.
+    const recovered = yield* sql`select * from missing_table`.pipe(
+      Effect.catchTag("SqlError", (error) =>
+        Effect.succeed({
+          retryable: error.isRetryable,
+          message: error.message
+        }))
+    )
+
+    return recovered
+  })
 )
 ```
 
@@ -128,6 +210,35 @@ early stop never surfaces a `Resource In Use Error`, and the interrupt stays
 visible as the `INTERRUPT Error` cause if the statement fails. Interrupting the
 consuming fiber behaves the same way.
 
+<!-- example: examples/stream.ts -->
+
+```ts
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { Effect, Stream } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+
+    // `.stream` reads one native chunk (2,048 rows) per pull, so a large result
+    // never has to fit in memory. `Stream.take` stops early and releases the
+    // connection; the remaining rows are never computed.
+    const firstThree = yield* sql<{ readonly id: number }>`select range as id from range(100000)`.stream.pipe(
+      Stream.take(3),
+      Stream.runCollect
+    )
+
+    // Consume the whole result when every row is needed.
+    const count = yield* sql<{ readonly n: number }>`select count(*)::integer as n from range(100000)`.stream.pipe(
+      Stream.runCount
+    )
+
+    return { firstThree: Array.from(firstThree), count }
+  })
+)
+```
+
 **Prepared and unprepared.** The driver does not cache prepared statements.
 `prepare` is used per execution when parameters are present, because DuckDB
 needs the placeholder types to encode `Date`, array, struct and `BLOB` values;
@@ -145,6 +256,45 @@ DuckDB's snapshot isolation. A nested `withTransaction` joins the transaction
 already open in that fiber: DuckDB has no `SAVEPOINT`, so the inner call neither
 starts a savepoint nor commits on its own, and the outermost call is the only
 commit point.
+
+<!-- example: examples/transaction.ts -->
+
+```ts
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+
+    yield* sql`create table account (id integer primary key, balance integer check (balance >= 0))`
+    yield* sql`insert into account values (${1}, ${100}), (${2}, ${0})`
+
+    // BEGIN / COMMIT. A nested `withTransaction` joins the open transaction,
+    // because DuckDB has no SAVEPOINT.
+    yield* sql.withTransaction(
+      Effect.gen(function*() {
+        yield* sql`update account set balance = balance - ${10} where id = ${1}`
+        yield* sql`update account set balance = balance + ${10} where id = ${2}`
+      })
+    )
+
+    // A failing body rolls the whole transaction back. Catch it outside
+    // `withTransaction`: DuckDB aborts the transaction on the first error, so
+    // the body cannot recover in place.
+    const secondTransfer = yield* sql.withTransaction(
+      Effect.gen(function*() {
+        yield* sql`update account set balance = balance - ${1000} where id = ${1}`
+        yield* sql`update account set balance = balance + ${1000} where id = ${2}`
+      })
+    ).pipe(Effect.catchTag("SqlError", () => Effect.succeed("rolled back")))
+
+    const balances = yield* sql`select id, balance from account order by id`
+    return { secondTransfer, balances }
+  })
+)
+```
 
 DuckDB aborts an explicit transaction on any error by default
 (`ALL_ERRORS_INVALIDATE_TRANSACTION`), so catching a failure inside the body
@@ -180,43 +330,54 @@ interchangeable. Pick by batch size and source:
 `client.insertQuery` builds one multi-row statement and supports the DuckDB
 bulk-insert shapes:
 
+<!-- example: examples/bulk-insert.ts -->
+
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
 import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
 
-const program = Effect.gen(function*() {
-  const sql = yield* DuckdbClient.make({ filename: ":memory:" })
-  yield* sql`create table people (id integer primary key, name varchar, score double)`
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+    yield* sql`create table people (id integer primary key, name varchar, score double)`
 
-  // multi-row VALUES
-  yield* sql.insertQuery({
-    table: "people",
-    values: [{ id: 1, name: "Ada", score: 9.5 }, { id: 2, name: "Bob", score: 7.25 }]
+    // Multi-row VALUES, in the row-major bind order the compiler emits.
+    yield* sql.insertQuery({
+      table: "people",
+      values: [{ id: 1, name: "Ada", score: 9.5 }, { id: 2, name: "Bob", score: 7.25 }]
+    })
+
+    // INSERT ... BY NAME: matches columns by name, fills omitted columns with NULL.
+    yield* sql.insertQuery({
+      table: "people",
+      byName: true,
+      values: [{ name: "Grace", id: 3 }]
+    })
+
+    // INSERT OR IGNORE / INSERT OR REPLACE.
+    yield* sql.insertQuery({ table: "people", values: [{ id: 1, name: "ignored", score: 0 }], or: "ignore" })
+    yield* sql.insertQuery({ table: "people", values: [{ id: 1, name: "Ada Lovelace", score: 9.5 }], or: "replace" })
+
+    // ON CONFLICT DO NOTHING / DO UPDATE. `set` values are bound after the rows.
+    yield* sql.insertQuery({
+      table: "people",
+      values: [{ id: 2, name: "Bob" }],
+      onConflict: { action: "update", columns: ["id"], set: { name: "Bob Builder" } }
+    })
+
+    // RETURNING is appended verbatim; the effect resolves to the returned rows.
+    const returned = yield* sql.insertQuery<{ readonly id: number; readonly name: string }>({
+      table: "people",
+      values: [{ id: 4, name: "Linus", score: 8 }],
+      returning: "id, name"
+    })
+
+    return yield* sql`select id, name from people order by id`.pipe(
+      Effect.map((rows) => ({ rows, returned }))
+    )
   })
-
-  // INSERT ... BY NAME: matches columns by name, fills omitted columns with NULL
-  yield* sql.insertQuery({
-    table: "people",
-    byName: true,
-    values: [{ name: "Grace", id: 3 }]
-  })
-
-  // INSERT OR IGNORE / INSERT OR REPLACE
-  yield* sql.insertQuery({ table: "people", values: [{ id: 1, name: "ignored" }], or: "ignore" })
-  yield* sql.insertQuery({ table: "people", values: [{ id: 1, name: "Grace" }], or: "replace" })
-
-  // ON CONFLICT DO NOTHING / DO UPDATE
-  yield* sql.insertQuery({
-    table: "people",
-    values: [{ id: 1, name: "Ada" }],
-    onConflict: { action: "update", columns: ["id"], set: { name: "Ada Lovelace" } }
-  })
-  yield* sql.insertQuery({
-    table: "people",
-    values: [{ id: 1, name: "Ada" }],
-    onConflict: { action: "nothing", columns: ["id"] }
-  })
-})
+)
 ```
 
 `DuckdbInsert.insertQuery(options)` returns the compiled `{ sql, params }` when
@@ -232,19 +393,30 @@ and the benchmark in `benchmark/Throughput.bench.ts` measures it against a
 prepared `INSERT` per row at 100,000 rows. The wrapper is scoped, so the
 appender and its dedicated connection close even when the effect fails:
 
-```ts
-import { DuckdbAppender } from "@effect/sql-duckdb"
-import { Effect } from "effect"
+<!-- example: examples/appender.ts -->
 
-const appendPeople = Effect.gen(function*() {
-  const sql = yield* DuckdbClient.make({ filename: ":memory:" })
-  yield* sql`create table people (id integer, name varchar)`
-  const appender = yield* DuckdbAppender.fromInstance(sql.instance, "people")
-  yield* appender.append([1, "Ada"])
-  yield* appender.append([2, "Bob"])
-  const flushed = yield* appender.flush
-  return flushed
-})
+```ts
+import { DuckdbAppender, DuckdbClient } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+    yield* sql`create table people (id integer, name varchar)`
+
+    // The Appender is scoped: it opens a dedicated connection and flushes when
+    // the scope closes, even if the effect fails. Rows are positional;
+    // `undefined` appends the column default and `null` appends NULL.
+    const appender = yield* DuckdbAppender.fromInstance(sql.instance, "people")
+    yield* appender.append([1, "Ada"])
+    yield* appender.appendAll([[2, "Bob"], [3, "Grace"]])
+    const flushed = yield* appender.flush
+
+    const rows = yield* sql`select id, name from people order by id`
+    return { flushed, rows }
+  })
+)
 ```
 
 Rows are positional. `undefined` appends the column default, `null` appends
@@ -269,16 +441,35 @@ appends a batch and returns how many rows it accepted.
 coming from user input cannot change the statement. Format keywords and option
 keys are validated, and string option values are escaped as SQL literals:
 
-```ts
-import { DuckdbCopy } from "@effect/sql-duckdb"
+<!-- example: examples/copy.ts -->
 
-yield* DuckdbCopy.copyFrom(sql, {
-  table: "people",
-  from: "/data/people.csv",
-  format: "csv",
-  header: true,
-  options: { delim: ";" }
-})
+```ts
+import { DuckdbClient, DuckdbCopy } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import * as fs from "node:fs/promises"
+import { tmpdir } from "node:os"
+import * as path from "node:path"
+
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const directory = yield* Effect.acquireRelease(
+      Effect.promise(() => fs.mkdtemp(path.join(tmpdir(), "effect-duckdb-copy-"))),
+      (created) => Effect.promise(() => fs.rm(created, { recursive: true, force: true }))
+    )
+    const file = path.join(directory, "people.csv")
+    yield* Effect.promise(() => fs.writeFile(file, "id,name\n1,Ada\n2,Bob\n"))
+
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+    yield* sql`create table people (id integer, name varchar)`
+
+    // `from` is a bind parameter, so a path from user input cannot change the
+    // statement. Option keys are validated; string values are escaped literals.
+    yield* DuckdbCopy.copyFrom(sql, { table: "people", from: file, format: "csv", header: true })
+
+    return yield* sql`select id, name from people order by id`
+  })
+)
 ```
 
 Omit `format` to let DuckDB infer it from the extension. `COPY TO` is not
@@ -292,6 +483,49 @@ adds `run` / `layer`. A batch is one explicit transaction, so a failing
 migration rolls back every table and migration row from that batch; reruns are
 idempotent and ordered by numeric id. With `schemaDirectory` it writes a
 replayable `_schema.sql` rendered from DuckDB's catalog.
+
+<!-- example: examples/migrate.ts -->
+
+```ts
+import { DuckdbClient, DuckdbMigrator } from "@effect/sql-duckdb"
+import { Effect, Path } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import * as SqlClient from "effect/sql/SqlClient"
+
+// Migrations are effects keyed by `<id>_<name>` and run once, in numeric id
+// order. A real application keeps each migration in its own file and loads
+// them with `DuckdbMigrator.fromFileSystem`.
+const loader = DuckdbMigrator.fromRecord({
+  "0001_create_people": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`create table people (id integer primary key, name varchar)`
+  }),
+  "0002_seed_people": Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`insert into people values (${1}, ${"Ada"}), (${2}, ${"Bob"})`
+  })
+})
+
+export const program = Effect.scoped(
+  Effect.gen(function*() {
+    const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+
+    const applied = yield* DuckdbMigrator.run({ loader }).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.provide(Path.layer)
+    )
+
+    // A second run is a no-op: applied migrations are recorded and skipped.
+    const rerun = yield* DuckdbMigrator.run({ loader }).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.provide(Path.layer)
+    )
+
+    const rows = yield* sql`select id, name from people order by id`
+    return { applied, rerun, rows }
+  })
+)
+```
 
 Concurrent migration runs are covered by the single-writer model: a second
 process fails to open the file, and a second client in the same process fails

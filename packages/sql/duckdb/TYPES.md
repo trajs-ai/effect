@@ -202,9 +202,9 @@ only accepts `null` on the way back; give the column a real type with a
 - **`MAP` / `UNION` binding.** The Neo client's own docs list `MAP`/`UNION`
   bind and Appender support as incomplete. On 2.0.1 the prepared-parameter path
   this package uses does bind `DuckDBMapValue` / `DuckDBUnionValue` correctly,
-  and `test/integration/TypeCodec.test.ts` pins that behavior. Appender writes
-  are still out of scope for this package until the bulk-write task
-  (TRAJS-11).
+  and `test/integration/TypeCodec.test.ts` pins that behavior. The Appender
+  covers `MAP` (`test/integration/Appender.test.ts`); a `UNION` Appender column
+  is not verified, so write one through a prepared statement instead.
 - **`VARIANT` encoding is scalar-only.** Nested VARIANT containers decode, but
   encoding an object or array requires a scalar form; JSON text can be stored
   as a string.

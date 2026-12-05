@@ -50,6 +50,7 @@ packages/sql/duckdb/
       Sql.ts                # SQL log redaction
       Versions.ts           # DuckDB / Node API version pins
   typetest/                 # tstyche, checked by `pnpm test-types`
+  examples/                 # complete programs embedded in README.md and run by test/docs
   benchmark/                # vitest bench, excluded from the test gate
   vitest.test.config.ts
   vitest.coverage.config.ts
@@ -70,6 +71,7 @@ Layer choice:
 | fixtures       | `test/fixtures`       | shared SQL scripts and golden inputs referenced by tests       |
 | infrastructure | `test/infrastructure` | tests of the fixtures/assertions themselves                    |
 | type           | `typetest/*.tst.ts`   | public type-level guarantees, via tstyche                      |
+| docs           | `test/docs`           | executable README examples, capability matrix, release gate    |
 | benchmark      | `benchmark`           | throughput and memory measurements, never correctness          |
 
 ## Version pins
@@ -393,10 +395,20 @@ file PRs to `feat/duckdb` would have no CI at all.
 - **Timeout**: 15 minutes per job. Package tests set `testTimeout: 15_000` and
   `retry: 0`; a hang is a defect, not a flaky test.
 - **Coverage**: `pnpm --dir packages/sql/duckdb coverage`, uploaded as an
-  artifact. Current baseline is statements 87.47%, branches 81.95%, functions
-  85.29%, lines 87.52%; thresholds are 80/75/75/80. Raise them as TRAJS-5/6/8
-  add behavior — do not lower them to make a change pass.
+  artifact. Current baseline is statements 88.53%, branches 79.69%, functions
+  90.73%, lines 88.91%; thresholds are 80/75/75/80. Raise them as behavior is
+  added — do not lower them to make a change pass.
   `src/index.ts` is a generated barrel and is excluded.
+- **Documentation gates**: `test/docs/Readme.test.ts` requires every `ts` block
+  in `README.md` to be marked `<!-- example: examples/<name>.ts -->`, byte-equal
+  to that file, and runnable; `test/docs/Capabilities.test.ts` requires every
+  supported or partial row in `CAPABILITIES.md` to cite an existing path and all
+  sixteen §10 upgrade checks to be present; `test/docs/Release.test.ts` asserts
+  every package registration point and the changeset.
+- **No timing assertions in the correctness suite.** The Appender-versus-
+  prepared-`INSERT` comparison is measured by the benchmark and judged from its
+  numbers; the gate asserts counts and values only, so a slow or instrumented
+  runner cannot turn it red.
 - **Benchmark**: `pnpm --dir packages/sql/duckdb bench` runs with
   `continue-on-error: true`. It reports Appender, multi-row `INSERT` and
   `COPY TO` throughput; it is never a merge gate.

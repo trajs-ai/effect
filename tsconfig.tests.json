@@ -9,6 +9,7 @@
     "./packages/*/test/**/*.json",
     "./packages/*/typetest/**/*.ts",
     "./packages/*/benchmark/**/*.ts",
+    "./packages/sql/duckdb/examples/**/*.ts",
     "./packages/**/test/**/*.ts",
     "./packages/**/test/**/*.json",
     "./packages/**/typetest/**/*.ts",
