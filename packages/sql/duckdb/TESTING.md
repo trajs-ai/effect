@@ -363,7 +363,7 @@ runs on a real worker thread.
 workflow only triggers on `main` and the v4 release branches, so without this
 file PRs to `feat/duckdb` would have no CI at all.
 
-- **Test matrix**: `macos-14` (Apple silicon / arm64) and `ubuntu-latest`
+- **Test matrix**: `macos-latest` (Apple silicon / arm64) and `ubuntu-latest`
   (x64), because the bindings are native and can fail per platform.
 - **No external services**, no system DuckDB; dependencies are installed and
   cached by the shared `./.github/actions/setup` action, which also pins Node.

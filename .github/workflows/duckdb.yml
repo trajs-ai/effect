@@ -41,9 +41,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-14 is Apple silicon (arm64).
+          # GitHub's macOS runners are Apple silicon (arm64).
           - name: macOS arm64
-            os: macos-14
+            os: macos-latest
           - name: Linux x64
             os: ubuntu-latest
     steps:
