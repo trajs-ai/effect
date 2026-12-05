@@ -19,28 +19,29 @@ delegates to the reason type, so callers do not have to branch on strings.
 
 ## Category → reason → retryability
 
-| DuckDB category                                                             | Reason               | Retryable | Trigger used in the tests                    |
-| --------------------------------------------------------------------------- | -------------------- | --------- | -------------------------------------------- |
-| `Parser Error`                                                              | `SqlSyntaxError`     | no        | `SELEC 1`, `savepoint sp1`                   |
-| `Binder Error`                                                              | `SqlSyntaxError`     | no        | unknown column in `range(1)`                 |
-| `Catalog Error`                                                             | `SqlSyntaxError`     | no        | unknown table / function                     |
-| `Constraint Error`                                                          | `ConstraintError`    | no        | duplicate primary key, `NOT NULL`, `CHECK`   |
-| `Conversion Error`                                                          | `UnknownError`       | no        | `'abc'::integer`                             |
-| `Invalid Input Error`                                                       | `UnknownError`       | no        | `select error('...')`, missing parameters    |
-| `Invalid Input Error` (read-only write)                                     | `AuthorizationError` | no        | `INSERT` against a read-only database        |
-| `TransactionContext Error` (aborted, nested `BEGIN`, no active transaction) | `UnknownError`       | no        | error inside `BEGIN`, `BEGIN` inside `BEGIN` |
-| `TransactionContext Error` (write conflict)                                 | `SerializationError` | yes       | two transactions updating one row            |
-| `TransactionContext Error` (duplicate key at `COMMIT`)                      | `ConstraintError`    | no        | optimistic conflict that violates a key      |
-| `INTERRUPT Error`                                                           | `UnknownError`       | no        | `connection.interrupt()` during a query      |
-| `Resource In Use Error`                                                     | `UnknownError`       | no        | undrained stream, attaching one file twice   |
-| `IO Error`                                                                  | `ConnectionError`    | yes       | `COPY` into a missing directory              |
-| `IO Error` (file lock)                                                      | `LockTimeoutError`   | yes       | another process holds the write lock         |
-| `HTTP Error`                                                                | `ConnectionError`    | yes       | extension download (network, opt-in)         |
-| `Out of Memory Error`                                                       | `UnknownError`       | no        | message-level contract only                  |
-| `Permission Error`                                                          | `AuthorizationError` | no        | message-level contract only                  |
-| `Not Implemented Error`                                                     | `UnknownError`       | no        | message-level contract only                  |
-| `Internal Error`                                                            | `UnknownError`       | no        | message-level contract only                  |
-| anything else                                                               | `UnknownError`       | no        | message-level contract only                  |
+| DuckDB category                                                             | Reason                | Retryable | Trigger used in the tests                    |
+| --------------------------------------------------------------------------- | --------------------- | --------- | -------------------------------------------- |
+| `Parser Error`                                                              | `SqlSyntaxError`      | no        | `SELEC 1`, `savepoint sp1`                   |
+| `Binder Error`                                                              | `SqlSyntaxError`      | no        | unknown column in `range(1)`                 |
+| `Catalog Error`                                                             | `SqlSyntaxError`      | no        | unknown table / function                     |
+| `Constraint Error`                                                          | `ConstraintError`     | no        | duplicate primary key, `NOT NULL`, `CHECK`   |
+| `Conversion Error`                                                          | `UnknownError`        | no        | `'abc'::integer`                             |
+| `Invalid Input Error`                                                       | `UnknownError`        | no        | `select error('...')`, missing parameters    |
+| `Invalid Input Error` (read-only write)                                     | `AuthorizationError`  | no        | `INSERT` against a read-only database        |
+| `Invalid Input Error` (authentication)                                      | `AuthenticationError` | no        | wrong Quack token, missing Quack token       |
+| `TransactionContext Error` (aborted, nested `BEGIN`, no active transaction) | `UnknownError`        | no        | error inside `BEGIN`, `BEGIN` inside `BEGIN` |
+| `TransactionContext Error` (write conflict)                                 | `SerializationError`  | yes       | two transactions updating one row            |
+| `TransactionContext Error` (duplicate key at `COMMIT`)                      | `ConstraintError`     | no        | optimistic conflict that violates a key      |
+| `INTERRUPT Error`                                                           | `UnknownError`        | no        | `connection.interrupt()` during a query      |
+| `Resource In Use Error`                                                     | `UnknownError`        | no        | undrained stream, attaching one file twice   |
+| `IO Error`                                                                  | `ConnectionError`     | yes       | `COPY` into a missing directory              |
+| `IO Error` (file lock)                                                      | `LockTimeoutError`    | yes       | another process holds the write lock         |
+| `HTTP Error`                                                                | `ConnectionError`     | yes       | extension download (network, opt-in)         |
+| `Out of Memory Error`                                                       | `UnknownError`        | no        | message-level contract only                  |
+| `Permission Error`                                                          | `AuthorizationError`  | no        | message-level contract only                  |
+| `Not Implemented Error`                                                     | `UnknownError`        | no        | message-level contract only                  |
+| `Internal Error`                                                            | `UnknownError`        | no        | message-level contract only                  |
+| anything else                                                               | `UnknownError`        | no        | message-level contract only                  |
 
 The retryable set is exactly: connection/open failures, write conflicts
 (`SerializationError`), file-lock conflicts (`LockTimeoutError`) and statement

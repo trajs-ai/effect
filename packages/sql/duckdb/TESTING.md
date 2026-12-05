@@ -46,6 +46,7 @@ packages/sql/duckdb/
       Database.ts           # makeMemoryDb / makeFileDb / withClient / rawConnection
       Assertions.ts         # rows, JS value types, compiled SQL, SqlError, streams
       Faults.ts             # real errors by category
+      Quack.ts              # real Quack server on loopback, free port, extension check
       Sql.ts                # SQL log redaction
       Versions.ts           # DuckDB / Node API version pins
   typetest/                 # tstyche, checked by `pnpm test-types`
@@ -292,16 +293,19 @@ not worth the maintenance cost today.
 
 `test/utils/Database.ts`:
 
-| Helper                        | Result                                                        |
-| ----------------------------- | ------------------------------------------------------------- |
-| `memoryClient(options?)`      | isolated `:memory:` client, closed by the current scope       |
-| `memoryClientLayer(options?)` | layer form for `it.layer` suites                              |
-| `tempDatabase()`              | temp directory + `test.duckdb` path, deleted at scope end     |
-| `fileClient(options?)`        | `{ client, database }` for persistence cases                  |
-| `withClient(f)`               | scoped in-memory client for a callback                        |
-| `withFileClient(f)`           | scoped file client + database for a callback                  |
-| `rawConnection(filename?)`    | `@duckdb/node-api` connection for appenders/readers/interrupt |
-| `withRawConnection(f)`        | callback form of `rawConnection`                              |
+| Helper                                        | Result                                                        |
+| --------------------------------------------- | ------------------------------------------------------------- |
+| `memoryClient(options?)`                      | isolated `:memory:` client, closed by the current scope       |
+| `memoryClientLayer(options?)`                 | layer form for `it.layer` suites                              |
+| `tempDatabase()`                              | temp directory + `test.duckdb` path, deleted at scope end     |
+| `fileClient(options?)`                        | `{ client, database }` for persistence cases                  |
+| `withClient(f)`                               | scoped in-memory client for a callback                        |
+| `withFileClient(f)`                           | scoped file client + database for a callback                  |
+| `rawConnection(filename?)`                    | `@duckdb/node-api` connection for appenders/readers/interrupt |
+| `withRawConnection(f)`                        | callback form of `rawConnection`                              |
+| `quackServer(options?)`                       | real Quack server in-process, stopped at scope end            |
+| `ensureQuack(connection)`                     | installs/loads the extension, fails loudly without network    |
+| `rawInstance()` / `rawConnectionOn(instance)` | two connections on one instance, for `CONNECT` scoping        |
 
 `test/utils/Assertions.ts`:
 
@@ -324,6 +328,10 @@ reaches a log line; `test/utils/Sql.ts` now re-exports it so fixtures and the
 driver cannot drift.
 
 ## Fault matrix
+
+`test/integration/Remote.test.ts` starts a real Quack server through
+`test/utils/Quack.ts`; the extension is downloaded once on first use, which is
+the only network dependency in the suite. The remaining rows below are faults.
 
 `test/utils/Faults.ts` triggers real errors on 2.0.1. Each row was verified
 locally; the test iterates the whole table so a DuckDB upgrade that changes a

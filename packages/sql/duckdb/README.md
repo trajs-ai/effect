@@ -45,6 +45,32 @@ A compiled statement may contain exactly one SQL statement. Use
 execution returns the last statement's result and only accepts a script without
 parameters.
 
+## Remote and multi-database access
+
+One client can reach more than one database. `attach` runs each entry once when
+the client starts, before the first statement, and the attached catalogs are
+shared by every connection the client leases:
+
+```ts
+const layer = DuckdbClient.layer({
+  attach: [
+    { alias: "remote", url: "quack:127.0.0.1:9494", type: "quack", options: { token: "secret" } },
+    { alias: "analytics", url: "/data/analytics.duckdb", type: "duckdb", options: { read_only: true } }
+  ]
+})
+
+// catalog.schema.table — and catalog.schema.schema.table for a nested schema
+yield * sql`select * from remote.finance.reports.q1 join analytics.main.events using (id)`
+```
+
+Supported `type` values are `duckdb`, `sqlite`, `postgres`, `mysql`, `iceberg`,
+`delta` and `quack`. A Quack server is DuckDB 2.0's server mode; it needs a
+token of at least four characters, and read/write access works. Two measured
+limitations matter before choosing it: Quack 2.0.1 rejects **every
+parameterized statement**, and `interrupt()` does not cancel work already
+running on the server. [REMOTE.md](./REMOTE.md) has the full measured matrix,
+the `CONNECT` vs `ATTACH` decision, reconnection behavior and the follow-ups.
+
 ## Errors
 
 DuckDB reports failures as plain `Error` messages with a `<Category> Error:`

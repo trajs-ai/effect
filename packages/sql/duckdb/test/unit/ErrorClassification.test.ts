@@ -68,6 +68,18 @@ const cases: ReadonlyArray<ClassifiedCase> = [
   },
   {
     category: "Invalid Input",
+    message: "Invalid Input Error: Authentication failed",
+    reason: "AuthenticationError",
+    retryable: false
+  },
+  {
+    category: "Invalid Input",
+    message: "Invalid Input Error: Could not find a Quack authentication token",
+    reason: "AuthenticationError",
+    retryable: false
+  },
+  {
+    category: "Invalid Input",
     message: "Invalid Input Error: injected fault",
     reason: "UnknownError",
     retryable: false

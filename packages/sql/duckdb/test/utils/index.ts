@@ -10,5 +10,6 @@
 export * from "./Assertions.ts"
 export * from "./Database.ts"
 export * from "./Faults.ts"
+export * from "./Quack.ts"
 export * from "./Sql.ts"
 export * from "./Versions.ts"
