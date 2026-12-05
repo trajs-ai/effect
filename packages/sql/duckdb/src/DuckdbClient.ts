@@ -125,8 +125,8 @@ export interface DuckdbClientConfig {
    */
   readonly threads?: number | undefined
   /**
-   * Opens the database read-only, mapped to the DuckDB `read_only` option.
-   * Overrides the same key in `options`.
+   * Opens the database read-only, mapped to the DuckDB `access_mode` option
+   * (`READ_ONLY` or `READ_WRITE`). Overrides the same key in `options`.
    */
   readonly readOnly?: boolean | undefined
   /**
@@ -628,7 +628,7 @@ const transactionCommand = (sql: string): "begin" | "end" | undefined => {
   if (normalized.startsWith("BEGIN") || normalized.startsWith("START TRANSACTION")) {
     return "begin"
   }
-  if (normalized.startsWith("COMMIT") || normalized.startsWith("END")) {
+  if (normalized.startsWith("COMMIT") || normalized.startsWith("END") || normalized.startsWith("ABORT")) {
     return "end"
   }
   if (normalized.startsWith("ROLLBACK") && !normalized.startsWith("ROLLBACK TO")) {
@@ -650,7 +650,7 @@ const instanceOptions = (options: DuckdbClientConfig): Record<string, string> =>
     merged["threads"] = String(options.threads)
   }
   if (options.readOnly !== undefined) {
-    merged["read_only"] = options.readOnly ? "true" : "false"
+    merged["access_mode"] = options.readOnly ? "READ_ONLY" : "READ_WRITE"
   }
   if (options.storageCompatibilityVersion !== undefined) {
     merged["storage_compatibility_version"] = options.storageCompatibilityVersion
@@ -706,26 +706,40 @@ export const make = (
       )
     }
 
-    return Object.assign(
-      yield* Client.make({
-        driver: "duckdb",
-        acquirer: provider.acquirer,
-        borrower: provider.borrower,
-        compiler,
-        isTransaction: provider.isTransaction,
-        spanAttributes: Object.entries({
-          [ATTR_DB_SYSTEM_NAME]: "duckdb",
-          [ATTR_DB_NAMESPACE]: filename,
-          ...options.spanAttributes
-        }),
-        transformRows
+    const client = yield* Client.make({
+      driver: "duckdb",
+      acquirer: provider.acquirer,
+      borrower: provider.borrower,
+      compiler,
+      isTransaction: provider.isTransaction,
+      spanAttributes: Object.entries({
+        [ATTR_DB_SYSTEM_NAME]: "duckdb",
+        [ATTR_DB_NAMESPACE]: filename,
+        ...options.spanAttributes
       }),
-      {
-        [TypeId]: TypeId as TypeId,
-        config: options,
-        instance
-      }
-    )
+      transformRows
+    })
+
+    // DuckDB has no `SAVEPOINT`, so a nested transaction cannot be a savepoint.
+    // It joins the transaction already open in this fiber instead: the body
+    // runs on the same connection, commits nothing on its own, and a failure
+    // propagates to the outer level, which rolls the whole transaction back.
+    // Capture the generic implementation before replacing it, so the wrapper
+    // cannot call itself.
+    const runTransaction = client.withTransaction
+    const withTransaction: Client.Base["withTransaction"] = (effect) =>
+      Effect.withFiber((fiber) =>
+        Option.isSome(Context.getOption(fiber.context, client.transactionService))
+          ? effect
+          : runTransaction(effect)
+      )
+
+    return Object.assign(client, {
+      [TypeId]: TypeId as TypeId,
+      config: options,
+      instance,
+      withTransaction
+    })
   })
 
 /**
