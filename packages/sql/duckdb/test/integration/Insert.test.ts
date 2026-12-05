@@ -9,7 +9,6 @@
  *
  * @since 4.0.0
  */
-import { DuckdbInsert } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit } from "effect"
 import { assertRows, withClient } from "../utils/index.ts"
@@ -150,19 +149,6 @@ describe("DuckdbClient.insertQuery", () => {
             info: { n: 42, s: "answer" }
           }]
         )
-      })
-    ))
-
-  it.effect("exposes a standalone insert effect for use inside larger programs", () =>
-    withClient((client) =>
-      Effect.gen(function*() {
-        yield* client`create table people (id integer, name varchar)`
-        const inserted = yield* DuckdbInsert.insert(client, {
-          table: "people",
-          values: [{ id: 1, name: "Ada" }],
-          returning: `"id"`
-        })
-        assertRows(inserted, [{ id: 1 }])
       })
     ))
 

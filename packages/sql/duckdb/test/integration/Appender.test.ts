@@ -252,4 +252,18 @@ describe("DuckdbAppender", () => {
         assert.strictEqual(error.reason, "Closed")
       })
     ))
+
+  it.effect("closes the appender when the withAppender callback returns", () =>
+    withRawConnection((connection) =>
+      Effect.gen(function*() {
+        yield* Effect.promise(() => connection.run(`create table t (id integer)`))
+        let captured: DuckdbAppender.DuckdbAppender | undefined
+        yield* DuckdbAppender.withAppender(connection, "t", (appender) =>
+          Effect.sync(() => {
+            captured = appender
+          }))
+        const error = asError(yield* captured!.flush.pipe(Effect.flip))
+        assert.strictEqual(error.reason, "Closed")
+      })
+    ))
 })

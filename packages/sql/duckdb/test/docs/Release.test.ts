@@ -73,4 +73,19 @@ describe("@effect/sql-duckdb release registration", () => {
       "the package version must match effect, because they are published as a fixed group"
     )
   })
+
+  it("publishes every document the README links to", async () => {
+    const readme = await fs.readFile(path.join(packageRoot, "README.md"), "utf8")
+    const links = new Set(
+      [...readme.matchAll(/\]\(\.\/([A-Za-z0-9._-]+\.md)\)/g)].map((match) => match[1])
+    )
+    assert.isAbove(links.size, 0, "the README must link to the package documents")
+
+    const manifest = await readJson("packages/sql/duckdb/package.json")
+    const files = manifest.files as ReadonlyArray<string>
+    for (const link of links) {
+      await fs.access(path.join(packageRoot, link))
+      assert.include(files, link, `package.json files must publish ${link}`)
+    }
+  })
 })

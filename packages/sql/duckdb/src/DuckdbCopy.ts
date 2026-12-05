@@ -16,8 +16,9 @@
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as SqlClient from "effect/sql/SqlClient"
-import { SqlError, UnknownError } from "effect/sql/SqlError"
+import type { SqlError } from "effect/sql/SqlError"
 import { escapeIdentifier, escapeString } from "./DuckdbInsert.ts"
+import { compileAndRun } from "./internal/DuckdbExecute.ts"
 
 /**
  * A file format `COPY ... FROM` understands.
@@ -165,18 +166,4 @@ export const copyFromQuery = (options: DuckdbCopyFromOptions): DuckdbCopyStateme
 export const copyFrom = (
   client: SqlClient.SqlClient,
   options: DuckdbCopyFromOptions
-): Effect.Effect<void, SqlError> =>
-  Effect.try({
-    try: () => copyFromQuery(options),
-    catch: (cause) =>
-      new SqlError({
-        reason: new UnknownError({
-          message: cause instanceof Error ? cause.message : String(cause),
-          operation: "copyFrom",
-          cause
-        })
-      })
-  }).pipe(
-    Effect.flatMap((query) => client.unsafe(query.sql, query.params)),
-    Effect.asVoid
-  )
+): Effect.Effect<void, SqlError> => compileAndRun(client, "copyFrom", () => copyFromQuery(options)).pipe(Effect.asVoid)
