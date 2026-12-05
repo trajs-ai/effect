@@ -115,6 +115,35 @@ describe("transactions", () => {
       })
     ))
 
+  it.effect("a fiber that outlives its transaction fails instead of starting a new one", () =>
+    withClient((client) =>
+      Effect.gen(function*() {
+        yield* client`create table tx (id integer)`
+        const go = yield* Deferred.make<void>()
+        const stale = yield* client.withTransaction(Effect.forkDetach(Effect.andThen(
+          Deferred.await(go),
+          Effect.all([
+            Effect.flip(client`insert into tx values (1)`),
+            Effect.flip(client.withTransaction(client`insert into tx values (2)`))
+          ])
+        )))
+
+        yield* Deferred.succeed(go, undefined)
+        const [statement, nested] = yield* Fiber.join(stale)
+        for (const error of [statement, nested]) {
+          assert.deepStrictEqual(
+            [error.reason._tag, error.reason.message, error.isRetryable],
+            ["UnknownError", "SqlClient: the transaction has already ended", false]
+          )
+        }
+
+        // Neither write ran, and the connection is usable again.
+        assert.strictEqual(yield* countRows(client, "tx"), 0)
+        yield* client`insert into tx values (3)`
+        assert.deepStrictEqual(yield* client`select id from tx`, [{ id: 3 }])
+      })
+    ))
+
   it.effect("a failing nested transaction rolls back the outer transaction", () =>
     withClient((client) =>
       Effect.gen(function*() {

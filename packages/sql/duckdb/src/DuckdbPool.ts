@@ -13,14 +13,22 @@
  * strategy is a single serialized connection. A pool is available for read-heavy
  * workloads but cannot make writes concurrent on the same database file.
  *
+ * Both strategies reuse the generic SQL client facilities instead of keeping a
+ * private lease queue: {@link serializedConnections} delegates to
+ * `Client.makeSqliteAcquirers`, and {@link pooledConnections} leases from the
+ * core `Pool`.
+ *
  * @internal
  * @since 4.0.0
  */
 import type * as Duckdb from "@duckdb/node-api"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import { identity } from "effect/Function"
-import * as Queue from "effect/Queue"
+import * as Pool from "effect/Pool"
 import type * as Scope from "effect/Scope"
+import * as Semaphore from "effect/Semaphore"
+import * as Client from "effect/sql/SqlClient"
 import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
 import type { SqlError } from "effect/sql/SqlError"
 import { makeConnection } from "./DuckdbConnection.ts"
@@ -39,6 +47,15 @@ export interface DuckdbConnectionProvider {
   readonly acquirer: Acquirer
   readonly borrower: Borrower
   readonly isTransaction: (connection: Connection) => boolean
+  /**
+   * Acquirer used to start a top-level transaction. Defaults to `acquirer`.
+   */
+  readonly transactionAcquirer?: Acquirer | undefined
+  /**
+   * Recovery run on the transaction's connection when `COMMIT` fails. Omit when
+   * the strategy cannot tell whether a transaction is still open.
+   */
+  readonly onCommitFailure?: ((connection: Connection) => Effect.Effect<void, SqlError>) | undefined
 }
 
 /**
@@ -69,9 +86,18 @@ export interface DuckdbConnectionStrategyOptions {
   readonly resultRepresentation?: DuckdbResultRepresentation | undefined
 }
 
+const isTransaction = (connection: Connection) => (connection as DuckdbConnection).isTransaction()
+
 /**
  * Connection strategy that opens one connection and serializes every
  * statement, transaction and reserved connection through it.
+ *
+ * **Details**
+ *
+ * The lease is `Client.makeSqliteAcquirers` over a one-permit semaphore, so the
+ * strategy inherits the generic connection reuse rules: a `COMMIT` that leaves
+ * the connection in a transaction is rolled back before reuse, and a cleanup
+ * failure poisons the connection instead of silently handing it out.
  *
  * @stability unstable
  * @category constructors
@@ -81,13 +107,40 @@ export const serializedConnections: DuckdbConnectionStrategy = (
   instance,
   options
 ): Effect.Effect<DuckdbConnectionProvider, SqlError, Scope.Scope> =>
-  makeConnectionPool(instance, 1, options?.resultRepresentation ?? "js")
+  Effect.gen(function*() {
+    const connection = yield* makeConnection(instance, options?.resultRepresentation ?? "js")
+    const acquirers = Client.makeSqliteAcquirers({
+      connection: Effect.succeed(connection),
+      semaphore: Semaphore.makeUnsafe(1),
+      isTransaction
+    })
+
+    return identity<DuckdbConnectionProvider>({
+      acquirer: acquirers.acquirer,
+      borrower: acquirers.borrower,
+      isTransaction,
+      transactionAcquirer: acquirers.transactionAcquirer,
+      onCommitFailure: acquirers.onCommitFailure
+    })
+  })
 
 /**
- * Connection strategy that opens `size` connections and leases one per
+ * Connection strategy that opens up to `size` connections and leases one per
  * statement; transactions hold a connection for their whole duration. DuckDB
  * allows concurrent readers, but concurrent writers on one file conflict, so
  * a pool is only useful for read-heavy workloads.
+ *
+ * **Details**
+ *
+ * Leasing comes from the core `Pool.makeWithTTL`: connections are exclusive
+ * (one borrower at a time), idle connections are reclaimed after 60 seconds of
+ * use, and a failed `COMMIT` rollback invalidates the connection instead of
+ * returning it to the pool. There is no other health check, and the pool cannot
+ * make writes concurrent on one file.
+ *
+ * The size is a constructor contract: a non-positive or non-integer size throws
+ * when the strategy is built, before any client or Effect exists. Build the
+ * strategy through this function rather than by hand to keep that check.
  *
  * @stability unstable
  * @category constructors
@@ -106,19 +159,27 @@ const makeConnectionPool = (
   representation: DuckdbResultRepresentation
 ): Effect.Effect<DuckdbConnectionProvider, SqlError, Scope.Scope> =>
   Effect.gen(function*() {
-    const connections = yield* Effect.forEach(
-      Array.from({ length: size }, (_, index) => index),
-      () => makeConnection(instance, representation),
-      { concurrency: "unbounded" }
-    )
-    const queue = yield* Queue.unbounded<DuckdbConnection>()
-    yield* Effect.forEach(connections, (connection) => Queue.offer(queue, connection))
-
-    const release = (connection: DuckdbConnection) => Queue.offer(queue, connection)
+    const pool = yield* Pool.makeWithTTL({
+      acquire: makeConnection(instance, representation),
+      min: 0,
+      max: size,
+      concurrency: 1,
+      timeToLive: Duration.seconds(60),
+      timeToLiveStrategy: "usage"
+    })
 
     return identity<DuckdbConnectionProvider>({
-      acquirer: Effect.acquireRelease(Queue.take(queue), release),
-      borrower: (f) => Effect.acquireUseRelease(Queue.take(queue), f, release),
-      isTransaction: (connection) => (connection as DuckdbConnection).isTransaction()
+      acquirer: Pool.get(pool),
+      borrower: (f) => Pool.use(pool, f),
+      isTransaction,
+      onCommitFailure: (connection) => {
+        const duckdb = connection as DuckdbConnection
+        return duckdb.isTransaction()
+          ? duckdb.executeUnprepared("ROLLBACK", [], undefined).pipe(
+            Effect.asVoid,
+            Effect.tapError(() => Pool.invalidate(pool, duckdb))
+          )
+          : Effect.void
+      }
     })
   })

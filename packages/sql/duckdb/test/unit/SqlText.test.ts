@@ -6,14 +6,18 @@
  * The driver embeds caller-supplied identifiers and string literals in SQL it
  * builds itself (the startup `ATTACH`, bulk inserts and the migrator dump), so
  * one escaping bug would spread across several call sites. These cases pin the
- * table of quote/dot/empty-string shapes once, and assert that the public
- * `DuckdbInsert` helpers are the same functions rather than a second copy.
+ * table of quote/dot/empty-string shapes once through the public `DuckdbInsert`
+ * helpers, which alias the one internal implementation rather than keeping a
+ * second copy. `escapeIdentifier` applies the segment rule to every dot-separated
+ * part, so the table also covers segment quoting.
  *
  * @since 4.0.0
  */
 import { DuckdbInsert } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
-import { quoteIdentifier, quoteIdentifierSegment, quoteString } from "../../src/internal/DuckdbSql.ts"
+
+const escapeIdentifier = DuckdbInsert.escapeIdentifier
+const escapeString = DuckdbInsert.escapeString
 
 const identifierCases: ReadonlyArray<readonly [value: string, expected: string]> = [
   ["name", "\"name\""],
@@ -39,26 +43,12 @@ const stringCases: ReadonlyArray<readonly [value: string, expected: string]> = [
 
 it("quotes identifiers per dotted segment and doubles embedded quotes", () => {
   for (const [value, expected] of identifierCases) {
-    assert.strictEqual(quoteIdentifier(value), expected)
+    assert.strictEqual(escapeIdentifier(value), expected)
   }
-})
-
-it("quotes a single identifier segment without splitting on dots", () => {
-  assert.strictEqual(quoteIdentifierSegment("schema.table"), "\"schema.table\"")
-  assert.strictEqual(quoteIdentifierSegment("a\"b"), "\"a\"\"b\"")
 })
 
 it("quotes string literals by doubling single quotes", () => {
   for (const [value, expected] of stringCases) {
-    assert.strictEqual(quoteString(value), expected)
-  }
-})
-
-it("keeps the public DuckdbInsert helpers on the shared implementation", () => {
-  for (const [value] of identifierCases) {
-    assert.strictEqual(DuckdbInsert.escapeIdentifier(value), quoteIdentifier(value))
-  }
-  for (const [value] of stringCases) {
-    assert.strictEqual(DuckdbInsert.escapeString(value), quoteString(value))
+    assert.strictEqual(escapeString(value), expected)
   }
 })

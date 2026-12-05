@@ -60,6 +60,7 @@ const makeHarness = (options: {
   readonly savepoint?: SqlError.SqlError | undefined
   readonly rollbackSavepoint?: SqlError.SqlError | undefined
   readonly releaseSavepoint?: true | SqlError.SqlError | undefined
+  readonly transactionNesting?: SqlClient.SqlClient.MakeOptions["transactionNesting"] | undefined
 } = {}) => {
   const release = options.releaseSavepoint
   const onCommitFailure = options.onCommitFailure
@@ -78,6 +79,7 @@ const makeHarness = (options: {
   const withTransaction = SqlClient.makeWithTransaction({
     transactionService,
     spanAttributes: options.spanAttributes ?? [],
+    transactionNesting: options.transactionNesting,
     acquireConnection: () =>
       Effect.as(
         Effect.flatMap(
@@ -156,6 +158,7 @@ const makeClient = (options: {
   readonly prepareTransactionControls?: boolean | undefined
   readonly release?: Effect.Effect<void> | undefined
   readonly releaseSavepoint?: boolean | undefined
+  readonly transactionNesting?: SqlClient.SqlClient.MakeOptions["transactionNesting"] | undefined
 } = {}) => {
   const calls: Array<string> = []
   const record = (call: string) =>
@@ -184,6 +187,7 @@ const makeClient = (options: {
     compiler: Statement.makeCompilerSqlite(),
     spanAttributes: [],
     prepareTransactionControls: options.prepareTransactionControls,
+    transactionNesting: options.transactionNesting,
     begin: options.begin,
     releaseSavepoint: options.releaseSavepoint ? (name) => `RELEASE SAVEPOINT ${name}` : undefined,
     borrower: options.borrow ? (f) => Effect.andThen(record("borrow"), f(connection)) : undefined,
@@ -574,6 +578,33 @@ describe("SqlClient", () => {
         const exit = yield* Effect.exit(harness.withTransaction(Effect.fail("boom" as const)))
 
         assertTypedFailure(exit, "boom" as const)
+        assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
+      }))
+
+    it.effect("runs a nested transaction in the open one when nesting is join", () =>
+      Effect.gen(function*() {
+        const harness = makeHarness({ transactionNesting: "join" })
+
+        const exit = yield* Effect.exit(
+          harness.withTransaction(Effect.gen(function*() {
+            yield* harness.withTransaction(Effect.void)
+            assert.deepStrictEqual(yield* harness.level, Option.some(0))
+          }))
+        )
+
+        assert.isTrue(Exit.isSuccess(exit))
+        assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "commit", "closeConnection"])
+      }))
+
+    it.effect("propagates a join-nested failure to the outer transaction", () =>
+      Effect.gen(function*() {
+        const harness = makeHarness({ transactionNesting: "join" })
+
+        const exit = yield* Effect.exit(
+          harness.withTransaction(harness.withTransaction(Effect.fail("nested" as const)))
+        )
+
+        assertTypedFailure(exit, "nested" as const)
         assert.deepStrictEqual(harness.calls, ["acquireConnection", "begin", "rollback", "closeConnection"])
       }))
 

@@ -319,11 +319,13 @@ to keep parser, binder and catalog errors non-invalidating.
 
 Writes on one database file are serialized across connections and processes.
 The default connection strategy is `serializedConnections`, which serializes
-statements, streams and transactions per client; `pooledConnections(n)` allows
-parallel reads. A conflicting writer fails immediately with a retryable
-`SerializationError`, and the whole transaction must be retried. Open a
-read-only database with `readOnly: true`; writes then fail with an
-`AuthorizationError`.
+statements, streams and transactions per client through the core SQL client's
+one-connection acquirers; `pooledConnections(n)` allows parallel reads from a
+core `Pool` of at most `n` exclusive connections (60-second idle TTL, no other
+health checks, size validated when the strategy is constructed). A conflicting
+writer fails immediately with a retryable `SerializationError`, and the whole
+transaction must be retried. Open a read-only database with `readOnly: true`;
+writes then fail with an `AuthorizationError`.
 
 See [TRANSACTIONS.md](./TRANSACTIONS.md) for the full contract, the concurrency
 model, long-transaction and WAL notes, and the differences from PostgreSQL and

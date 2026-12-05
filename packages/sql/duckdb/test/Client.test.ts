@@ -92,6 +92,11 @@ describe("Client", () => {
       ])
     }))
 
+  it("rejects an invalid pool size when the strategy is built", () => {
+    assert.throws(() => DuckdbClient.pooledConnections(0), /positive integer/)
+    assert.throws(() => DuckdbClient.pooledConnections(1.5), /positive integer/)
+  })
+
   it.effect("reuses one instance per path and closes it when the client ends", () =>
     Effect.gen(function*() {
       yield* withTempDir((directory) =>

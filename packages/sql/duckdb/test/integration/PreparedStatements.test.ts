@@ -18,6 +18,7 @@
 import * as Duckdb from "@duckdb/node-api"
 import { assert, it } from "@effect/vitest"
 import { Effect, Stream } from "effect"
+import type * as Scope from "effect/Scope"
 import { assertRows, assertSqlError, withClient } from "../utils/index.ts"
 
 interface NativeCalls {
@@ -46,7 +47,7 @@ const prepareCount = (calls: NativeCalls): number => calls.connectionPrepare + c
  */
 const withNativeCalls = <A, E, R>(
   f: (calls: NativeCalls) => Effect.Effect<A, E, R>
-): Effect.Effect<A, E, R> =>
+): Effect.Effect<A, E, R | Scope.Scope> =>
   Effect.flatMap(
     Effect.acquireRelease(
       Effect.sync(() => {

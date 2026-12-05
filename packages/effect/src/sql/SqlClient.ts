@@ -339,6 +339,26 @@ export declare namespace SqlClient {
      * transaction fail instead of running outside it.
      */
     readonly isTransaction?: ((conn: Connection.Connection) => boolean) | undefined
+    /**
+     * How a transaction requested while one is already open in the fiber
+     * behaves.
+     *
+     * **Details**
+     *
+     * `"savepoint"` (the default) opens a nested savepoint level, which a
+     * database with savepoints can roll back on its own without ending the
+     * outer transaction.
+     *
+     * `"join"` runs the body directly in the transaction already open, without
+     * starting a level of its own, for databases such as DuckDB that have no
+     * savepoints. Nothing is committed when the body ends, a failure propagates
+     * to the outer level, and a statement or nested transaction from a fiber
+     * that outlives the transaction fails instead of starting a new one.
+     *
+     * This option only affects a nested call. It never changes how a top-level
+     * transaction begins.
+     */
+    readonly transactionNesting?: "savepoint" | "join" | undefined
     readonly savepoint?: ((name: string) => string) | undefined
     /**
      * SQL to release a nested savepoint after success or a successful rollback.
@@ -403,6 +423,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const withTransaction = makeWithTransaction({
     transactionService,
     spanAttributes: options.spanAttributes,
+    transactionNesting: options.transactionNesting,
     acquireConnection: (restore) => restore(transactionAcquirer!),
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
@@ -713,6 +734,12 @@ export const makeWithTransaction = <I, S>(options: {
    * transactions with a SQL statement ignores it.
    */
   readonly begin: (conn: NoInfer<S>, statement: string | undefined) => Effect.Effect<void, SqlError>
+  /**
+   * How a transaction requested while one is already open behaves. `"join"`
+   * runs the body in the open transaction without a savepoint, for a database
+   * that has none. Defaults to `"savepoint"`.
+   */
+  readonly transactionNesting?: "savepoint" | "join" | undefined
   readonly savepoint: (conn: NoInfer<S>, id: number) => Effect.Effect<void, SqlError>
   /**
    * Releases a nested savepoint after success or a successful rollback.
@@ -765,6 +792,13 @@ export const makeWithTransaction = <I, S>(options: {
                 }
               )
             const connOption = Context.getOption(services, options.transactionService)
+            // Joining runs the body in the transaction already open: no
+            // level, no control statement, and its failure reaches the outer
+            // level. A stale fiber fails in the body through the client's
+            // ended-transaction check instead of starting a new transaction.
+            if (connOption._tag === "Some" && options.transactionNesting === "join") {
+              return restore(effect)
+            }
             const conn: Effect.Effect<readonly [Scope.Closeable | undefined, S], SqlError> = connOption._tag === "Some"
               // Checked under the savepoint permit: the parent can end while we wait.
               ? Effect.map(
