@@ -21,4 +21,29 @@ export const REDACTED_LITERAL = "'?'"
  *
  * @since 4.0.0
  */
-export const sanitizeSql = (sql: string, _maxLength = 200): string => sql
+export const sanitizeSql = (sql: string, maxLength = 200): string => {
+  let redacted = ""
+  let index = 0
+  while (index < sql.length) {
+    if (sql[index] !== "'") {
+      redacted += sql[index]
+      index++
+      continue
+    }
+    // Skip the literal, honoring SQL's doubled-quote escape.
+    redacted += REDACTED_LITERAL
+    index++
+    while (index < sql.length) {
+      if (sql[index] === "'") {
+        if (sql[index + 1] === "'") {
+          index += 2
+          continue
+        }
+        index++
+        break
+      }
+      index++
+    }
+  }
+  return redacted.length <= maxLength ? redacted : `${redacted.slice(0, maxLength)}...`
+}
