@@ -285,6 +285,21 @@ Omit `format` to let DuckDB infer it from the extension. `COPY TO` is not
 wrapped: use `sql.unsafe("copy (select ...) to ? (format parquet)", [path])`,
 which also binds the destination path.
 
+## Migrations
+
+`DuckdbMigrator` re-exports the shared migration loaders and error types and
+adds `run` / `layer`. A batch is one explicit transaction, so a failing
+migration rolls back every table and migration row from that batch; reruns are
+idempotent and ordered by numeric id. With `schemaDirectory` it writes a
+replayable `_schema.sql` rendered from DuckDB's catalog.
+
+Concurrent migration runs are covered by the single-writer model: a second
+process fails to open the file, and a second client in the same process fails
+with a retryable `SerializationError` that must be retried for the whole batch.
+
+See [MIGRATIONS.md](./MIGRATIONS.md) for the migrations table, the transaction
+and concurrency contract, and the schema dump format.
+
 ## Links
 
 - [Website](https://effect.website): documentation, guides, and news.
