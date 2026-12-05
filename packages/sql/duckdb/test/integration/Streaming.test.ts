@@ -101,6 +101,22 @@ it.effect("releases the connection when a stream stops early", () =>
     })
   ))
 
+it.live("keeps the connection usable when a large stream stops after one row", () =>
+  withClient((client) =>
+    Effect.gen(function*() {
+      // 100 million rows cannot be materialized, so stopping after the first
+      // row leaves the native streaming result unread. The finalizer must stop
+      // the engine and close the result or the serialized connection stays
+      // blocked with `Resource In Use Error`.
+      const first = yield* client`select * from range(100000000)`.stream.pipe(
+        Stream.take(1),
+        Stream.runCollect
+      )
+      assert.deepStrictEqual(Array.from(first), [{ range: 0n }])
+      assertRows(yield* client`select 123 as value`, [{ value: 123 }])
+    })
+  ))
+
 it.effect("does not acquire a connection for a stream that is never run", () =>
   withClient((client) =>
     Effect.gen(function*() {
