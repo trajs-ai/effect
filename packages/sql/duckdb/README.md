@@ -16,6 +16,35 @@ validated encoding table for `Date`, arrays, structs, `DECIMAL`, `UUID`, `BLOB`
 and the rest. See [TYPES.md](./TYPES.md) for the full table, the known
 limitations, and the `SqlSchema` guidance.
 
+## Statement compilation
+
+Templates compile to DuckDB SQL with `?` placeholders. Each interpolated value
+becomes exactly one `?` and one bind, in template order, so SQL text and
+parameters cannot drift apart. `$1` and `$name` remain valid in hand-written
+SQL (for example through `sql.unsafe`) and the compiler passes that text through
+untouched.
+
+Identifiers are quoted with `"`, embedded quotes are doubled, and dotted names
+are quoted per segment: `sql("catalog.schema.table")` becomes
+`"catalog"."schema"."table"`. Records expand through the shared helpers, for
+example `sql.insert([{ id: 1 }, { id: 2 }])` becomes
+`("id") VALUES (?), (?)`, and `sql.update({ name: "Ada" })` becomes
+`"name" = ?`.
+
+DuckDB infers a placeholder's type from its context, and the driver uses that
+type when a JavaScript value needs one. Primitives (`number`, `boolean`,
+`string`, `bigint`) bind directly; `Date` values bind to `DATE`, `TIMESTAMP`,
+`TIMESTAMP_S`/`_MS`/`_NS` and `TIMESTAMPTZ`, either from the target column or
+from an explicit cast such as `select ${date}::timestamp`. When DuckDB cannot
+infer a type and the value needs one, the driver fails with a message naming the
+parameter and suggesting a cast, instead of letting DuckDB report
+`Cannot create values of type ANY`.
+
+A compiled statement may contain exactly one SQL statement. Use
+`sql.unsafe(script).unprepared` for a multi-statement script; unprepared
+execution returns the last statement's result and only accepts a script without
+parameters.
+
 ## Links
 
 - [Website](https://effect.website): documentation, guides, and news.

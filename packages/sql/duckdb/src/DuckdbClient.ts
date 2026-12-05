@@ -29,11 +29,12 @@ import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
 import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
-import { ConnectionError, SqlError, UnknownError } from "effect/sql/SqlError"
+import { ConnectionError, SqlError, SqlSyntaxError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
+import { hasMultipleStatements } from "./internal/DuckdbStatements.ts"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const ATTR_DB_NAMESPACE = "db.namespace"
@@ -313,13 +314,31 @@ const makeConnection = (
       }
     }
 
-    const run = (sql: string, params: ReadonlyArray<unknown>) =>
+    const runStatement = (
+      sql: string,
+      params: ReadonlyArray<unknown>,
+      message: string,
+      operation: string
+    ) =>
       withInterrupt(
         raw,
-        async () => raw.runAndReadAll(sql, await encodeParameters(raw, sql, params)),
-        "DuckdbClient: Failed to execute statement",
-        "execute"
+        // Passing an empty array would make the driver prepare the statement,
+        // which rejects scripts. An absent value keeps unprepared execution
+        // able to run a multi-statement script.
+        async () => raw.runAndReadAll(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params)),
+        message,
+        operation
       ).pipe(Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))))
+
+    const run = (sql: string, params: ReadonlyArray<unknown>) => {
+      if (hasMultipleStatements(sql)) {
+        return Effect.fail(multipleStatementsError(sql))
+      }
+      return runStatement(sql, params, "DuckdbClient: Failed to execute statement", "execute")
+    }
+
+    const runUnprepared = (sql: string, params: ReadonlyArray<unknown>) =>
+      runStatement(sql, params, "DuckdbClient: Failed to execute unprepared statement", "executeUnprepared")
 
     return identity<DuckdbConnection>({
       isTransaction: () => state.inTransaction,
@@ -333,10 +352,10 @@ const makeConnection = (
         return Effect.map(run(sql, params), readValues)
       },
       executeValuesUnprepared(sql, params) {
-        return Effect.map(run(sql, params), readValues)
+        return Effect.map(runUnprepared(sql, params), readValues)
       },
       executeUnprepared(sql, params, transformRows) {
-        return Effect.map(run(sql, params), (reader) => readRows(reader, transformRows))
+        return Effect.map(runUnprepared(sql, params), (reader) => readRows(reader, transformRows))
       },
       executeStream(sql, params, transformRows) {
         return Stream.unwrap(
@@ -346,6 +365,17 @@ const makeConnection = (
             ))
         )
       }
+    })
+  })
+
+const multipleStatementsError = (sql: string): SqlError =>
+  new SqlError({
+    reason: new SqlSyntaxError({
+      message: "DuckdbClient: a statement cannot contain multiple SQL statements. " +
+        "Run the script through executeUnprepared (`sql.unsafe(...).unprepared`) or execute each statement separately. " +
+        `Received: ${sql.length > 160 ? `${sql.slice(0, 157)}...` : sql}`,
+      cause: undefined,
+      operation: "execute"
     })
   })
 
@@ -578,17 +608,50 @@ export const layer = (
   ).pipe(Layer.provide(Reactivity.layer))
 
 /**
- * Creates the SQL statement compiler for DuckDB, using positional `?`
- * placeholders, `"`-escaped identifiers, and an optional query name transform.
+ * Creates the SQL statement compiler for DuckDB.
  *
  * **Details**
  *
- * DuckDB accepts the SQLite dialect's statement shapes (`RETURNING`,
- * `ON CONFLICT`, `?` parameters), so the shared SQLite compiler is reused.
+ * The canonical placeholder is `?`, DuckDB's auto-incrementing positional
+ * form. Every interpolated value produces exactly one `?` and one entry in the
+ * bind array, so placeholders and binds line up one to one by construction.
+ * `$1` and `$name` stay available in hand-written SQL, because DuckDB accepts
+ * them and the compiler never rewrites literal text; Effect's template API has
+ * no way to name a parameter, so `?` is the only form it emits.
+ *
+ * Identifiers are wrapped in `"`, embedded quotes are doubled, and every dotted
+ * segment is quoted separately, so `catalog.schema.table` becomes
+ * `"catalog"."schema"."table"` and the case the identifier was defined with is
+ * preserved.
+ *
+ * The compiler borrows the `sqlite` dialect name: DuckDB accepts the same
+ * `?` placeholders, `RETURNING` and `ON CONFLICT` shapes, and the shared
+ * helpers (`sql.onDialect`, `sql.in`) then choose the branch that matches.
  *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const makeCompiler = (transform?: (_: string) => string): Statement.Compiler =>
-  Statement.makeCompilerSqlite(transform)
+  Statement.makeCompiler({
+    dialect: "sqlite",
+    placeholder() {
+      return "?"
+    },
+    onIdentifier: transform ?
+      function(value, withoutTransform) {
+        return withoutTransform ? escape(value) : escape(transform(value))
+      } :
+      escape,
+    onRecordUpdate(placeholders, alias, columns, values, returning) {
+      return [
+        `(values ${placeholders}) AS ${alias}${columns}${returning ? ` RETURNING ${returning[0]}` : ""}`,
+        returning ? values.flat().concat(returning[1]) : values.flat()
+      ]
+    },
+    onCustom() {
+      return ["", []]
+    }
+  })
+
+const escape = Statement.defaultEscape("\"")
