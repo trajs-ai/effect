@@ -130,6 +130,7 @@ describe("Client", () => {
       const sql = yield* makeClient()
       const error = yield* sql`select * from missing_table`.pipe(Effect.flip)
       assert.strictEqual(error._tag, "SqlError")
-      assert.strictEqual(error.reason._tag, "UnknownError")
+      assert.strictEqual(error.reason._tag, "SqlSyntaxError")
+      assert.isFalse(error.isRetryable)
     }))
 })

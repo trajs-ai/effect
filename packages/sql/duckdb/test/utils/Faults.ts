@@ -117,6 +117,11 @@ export const faults = {
       `attach '${context.filename}' as second_attach`
     ]
   },
+  savepoint: {
+    name: "savepoint",
+    category: "Parser",
+    statements: () => ["savepoint sp1"]
+  },
   io: {
     name: "io",
     category: "IO",
@@ -163,6 +168,93 @@ export const captureFault = (
   fault: SqlFault,
   context: FaultContext
 ): Effect.Effect<SqlError, void> => Effect.flip(runFault(client, fault, context))
+
+/**
+ * Statement used by the open-result fault: more rows than one streaming chunk,
+ * so the reader holds the connection while rows remain unread.
+ *
+ * @since 4.0.0
+ */
+export const STREAM_SQL = "select * from range(100000) r(i)"
+
+/**
+ * Captures the rejection of a raw driver call. The effect dies when the call
+ * unexpectedly succeeds, because every caller uses it to prove a failure
+ * exists.
+ *
+ * @since 4.0.0
+ */
+export const captureRawRejection = (run: () => Promise<unknown>): Effect.Effect<unknown> =>
+  Effect.tryPromise({
+    try: run,
+    catch: (cause) => cause
+  }).pipe(
+    Effect.matchEffect({
+      onFailure: Effect.succeed,
+      onSuccess: () => Effect.die("expected the DuckDB statement to fail")
+    })
+  )
+
+/**
+ * Fails a statement after an earlier error aborted the explicit transaction.
+ * The intermediate catalog failure is the trigger, so it is ignored on
+ * purpose; the statement under test is the one after it.
+ *
+ * @since 4.0.0
+ */
+export const captureAbortedTransaction = (
+  client: Pick<SqlClient.SqlClient, "unsafe">
+): Effect.Effect<SqlError, SqlError> =>
+  Effect.gen(function*() {
+    yield* client.unsafe("begin")
+    yield* client.unsafe("select * from missing_after_begin").pipe(Effect.ignore)
+    return yield* client.unsafe("select 1").pipe(
+      Effect.matchEffect({
+        onFailure: (error) => Effect.succeed(error),
+        onSuccess: () => Effect.die("expected the aborted transaction to reject the statement")
+      })
+    )
+  })
+
+/**
+ * Leaves a streaming result undrained and captures the failure of the next
+ * statement on the same connection.
+ *
+ * @since 4.0.0
+ */
+export const captureOpenResultError = (
+  connection: Duckdb.DuckDBConnection
+): Effect.Effect<unknown> =>
+  Effect.gen(function*() {
+    const reader = yield* Effect.promise(() => connection.streamAndReadUntil(STREAM_SQL, 2048))
+    return yield* Effect.ensuring(
+      captureRawRejection(() => connection.run("select 1")),
+      Effect.sync(() => reader.closeSync())
+    )
+  })
+
+/**
+ * Starts a transaction on `transaction`, makes a competing connection modify
+ * the same row, and captures the write conflict. Both transactions are rolled
+ * back before returning.
+ *
+ * @since 4.0.0
+ */
+export const captureWriteConflict = (
+  transaction: Pick<SqlClient.SqlClient, "unsafe">,
+  competing: Duckdb.DuckDBConnection
+): Effect.Effect<unknown, SqlError> =>
+  Effect.gen(function*() {
+    yield* transaction.unsafe("begin")
+    yield* transaction.unsafe("update write_conflict_fault set value = 1 where id = 1")
+    yield* Effect.promise(() => competing.run("begin"))
+    const error = yield* captureRawRejection(() =>
+      competing.run("update write_conflict_fault set value = 2 where id = 1")
+    )
+    yield* Effect.promise(() => competing.run("rollback"))
+    yield* transaction.unsafe("rollback").pipe(Effect.ignore)
+    return error
+  })
 
 /**
  * Starts {@link EXPENSIVE_SQL} on a raw connection, interrupts it, and returns
