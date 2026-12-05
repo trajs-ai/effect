@@ -12,7 +12,7 @@
  * `ATTACH ... (TYPE iceberg)` is a different code path: it needs a catalog
  * (REST, Glue, ...) and authorization, so it is not covered here. `COPY` only
  * creates a table; appending to an existing directory is rejected. The matrix
- * in `REMOTE.md` records both limits.
+ * in `docs/REMOTE.md` records both limits.
  *
  * @since 4.0.0
  */

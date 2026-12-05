@@ -21,7 +21,7 @@
  * `<schemaDirectory>/_schema.sql`. DuckDB stores the DDL of tables, views,
  * indexes and sequences, so replaying the dump recreates the same objects,
  * including nested schemas and identifiers that need quoting. User-defined
- * types and macros are not part of the dump yet; see `MIGRATIONS.md`.
+ * types and macros are not part of the dump yet; see `docs/MIGRATIONS.md`.
  *
  * @stability unstable
  * @since 4.0.0

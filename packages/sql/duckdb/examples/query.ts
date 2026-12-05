@@ -4,7 +4,7 @@ import * as Reactivity from "effect/reactivity/Reactivity"
 
 // Every example in this directory is a complete program: it opens its own
 // database, runs to completion and releases everything when the scope closes.
-// `test/docs/Readme.test.ts` imports `program` and runs it, and README.md
+// `test/docs/Examples.test.ts` imports `program` and runs it, and README.md
 // embeds the same source.
 export const program = Effect.scoped(
   Effect.gen(function*() {

@@ -12,7 +12,7 @@
  * `catalog.schema.table` contract every other attachment follows, and `INSERT`
  * through the attachment commits a new Delta log entry that an independent
  * reader sees. Object storage and a metastore are out of scope here; see
- * `REMOTE.md` for the measured matrix.
+ * `docs/REMOTE.md` for the measured matrix.
  *
  * @since 4.0.0
  */

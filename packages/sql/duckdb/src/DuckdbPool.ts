@@ -18,7 +18,7 @@
  * `Client.makeSqliteAcquirers`, and {@link pooledConnections} leases from the
  * core `Pool`.
  *
- * @internal
+ * @stability unstable
  * @since 4.0.0
  */
 import type * as Duckdb from "@duckdb/node-api"

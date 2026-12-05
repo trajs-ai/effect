@@ -18,7 +18,7 @@
  * - `READ_ONLY` is rejected by the extension and surfaces as a `SqlError`.
  *
  * The `CONNECT` case is measured at the raw driver level because the statement
- * changes connection state, and the decision recorded in `REMOTE.md` is to keep
+ * changes connection state, and the decision recorded in `docs/REMOTE.md` is to keep
  * it out of the pooled client configuration for that reason.
  *
  * Maps to the DuckDB 2.0 knowledge base §2.2, §2.3 and to the measured record §9.
@@ -167,7 +167,7 @@ it.live("keeps local interruption working while a remote catalog is attached", (
       (client) =>
         Effect.gen(function*() {
           // Interrupting a *remote* query does not cancel the work on the
-          // server in 2.0.1 (see REMOTE.md), so the interruptible statement
+          // server in 2.0.1 (see docs/REMOTE.md), so the interruptible statement
           // here is local: the attachment must not take that ability away.
           const outcome = yield* client`select count(*) from range(10000000000)`.pipe(
             Effect.timeoutOption("200 millis")

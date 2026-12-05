@@ -7,7 +7,7 @@
  * carries no credentials. Point `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL` at a
  * live server to run the cases; without them the tests are skipped, and
  * `test/fixtures/external/docker-compose.yml` provides the endpoints used for
- * the measurements in `REMOTE.md`.
+ * the measurements in `docs/REMOTE.md`.
  *
  * The cases cover what the remote follow-up asked for: DDL and DML through the
  * attachment, `alias.schema.table` addressing, parameter binding (unlike

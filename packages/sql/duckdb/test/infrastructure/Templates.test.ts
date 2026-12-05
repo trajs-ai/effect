@@ -5,7 +5,7 @@
  *
  * These are not business tests: each one exercises an already implemented
  * behavior so it stays green while demonstrating the layout subsequent tasks
- * should copy. See `TESTING.md` for the checklist that goes with them.
+ * should copy. See `docs/TESTING.md` for the checklist that goes with them.
  *
  * - unit: no database, compile or pure logic only.
  * - scoped: a database fixture acquired from the runner's scope.

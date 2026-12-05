@@ -107,10 +107,12 @@ describe("DuckdbClient module split", () => {
     assert.deepStrictEqual(namespaces, [
       "DuckdbAppender=DuckdbAppender",
       "DuckdbClient=DuckdbClient",
+      "DuckdbConnection=DuckdbConnection",
       "DuckdbCopy=DuckdbCopy",
       "DuckdbError=DuckdbError",
       "DuckdbInsert=DuckdbInsert",
       "DuckdbMigrator=DuckdbMigrator",
+      "DuckdbPool=DuckdbPool",
       "DuckdbTypeCodec=DuckdbTypeCodec"
     ])
   })

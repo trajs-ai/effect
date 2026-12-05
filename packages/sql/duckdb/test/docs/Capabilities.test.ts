@@ -1,5 +1,5 @@
 /**
- * Integrity gate for `CAPABILITIES.md`.
+ * Integrity gate for `docs/CAPABILITIES.md`.
  *
  * **Details**
  *
@@ -24,9 +24,9 @@ import * as fs from "node:fs/promises"
 import * as path from "node:path"
 
 const packageRoot = path.join(import.meta.dirname, "../..")
-const capabilitiesPath = path.join(packageRoot, "CAPABILITIES.md")
+const capabilitiesPath = path.join(packageRoot, "docs", "CAPABILITIES.md")
 const STATUSES = new Set(["supported", "partial", "not supported"])
-const EVIDENCE_PATH = /`([^`\s]+\/[^`\s]+|README\.md|TYPES\.md|ERRORS\.md|TRANSACTIONS\.md|MIGRATIONS\.md|REMOTE\.md|TESTING\.md)`/g
+const EVIDENCE_PATH = /`([^`\s]+\/[^`\s]+|README\.md)`/g
 
 interface Row {
   readonly id: string
@@ -57,7 +57,7 @@ const existing = async (candidate: string): Promise<boolean> => {
   }
 }
 
-describe("CAPABILITIES.md", () => {
+describe("docs/CAPABILITIES.md", () => {
   it("exists and declares every row with a known status", async () => {
     const content = await fs.readFile(capabilitiesPath, "utf8")
     const tableRows = rows(content)

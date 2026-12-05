@@ -50,12 +50,12 @@ packages/sql/duckdb/
       Sql.ts                # SQL log redaction
       Versions.ts           # DuckDB / Node API version pins
   typetest/                 # tstyche, checked by `pnpm test-types`
-  examples/                 # complete programs embedded in README.md and run by test/docs
+  examples/                 # complete programs embedded in README.md and docs/*.md
   benchmark/                # vitest bench, excluded from the test gate
   vitest.test.config.ts
   vitest.coverage.config.ts
   vitest.bench.config.ts
-  TESTING.md
+  docs/                     # topic documents; docs/README.md is the index
 ```
 
 `test/utils/**` is excluded from Vitest collection by the root config
@@ -71,7 +71,7 @@ Layer choice:
 | fixtures       | `test/fixtures`       | shared SQL scripts and golden inputs referenced by tests       |
 | infrastructure | `test/infrastructure` | tests of the fixtures/assertions themselves                    |
 | type           | `typetest/*.tst.ts`   | public type-level guarantees, via tstyche                      |
-| docs           | `test/docs`           | executable README examples, capability matrix, release gate    |
+| docs           | `test/docs`           | executable documentation examples, links, capability matrix, release gate |
 | benchmark      | `benchmark`           | throughput and memory measurements, never correctness          |
 
 ## Version pins
@@ -401,14 +401,16 @@ file PRs to `feat/duckdb` would have no CI at all.
 - **Timeout**: 15 minutes per job. Package tests set `testTimeout: 15_000` and
   `retry: 0`; a hang is a defect, not a flaky test.
 - **Coverage**: `pnpm --dir packages/sql/duckdb coverage`, uploaded as an
-  artifact. Current baseline is statements 88.53%, branches 79.69%, functions
-  90.73%, lines 88.91%; thresholds are 80/75/75/80. Raise them as behavior is
+  artifact. Current baseline is statements 88.18%, branches 79.92%, functions
+  91.91%, lines 88.95%; thresholds are 80/75/75/80. Raise them as behavior is
   added — do not lower them to make a change pass.
   `src/index.ts` is a generated barrel and is excluded.
-- **Documentation gates**: `test/docs/Readme.test.ts` requires every `ts` block
-  in `README.md` to be marked `<!-- example: examples/<name>.ts -->`, byte-equal
-  to that file, and runnable; `test/docs/Capabilities.test.ts` requires every
-  supported or partial row in `CAPABILITIES.md` to cite an existing path and all
+- **Documentation gates**: `test/docs/Examples.test.ts` requires every marked
+  `<!-- example: examples/<name>.ts -->` block in `README.md` and `docs/*.md` to
+  be byte-equal to that file and runnable; `test/docs/Links.test.ts` checks that
+  every relative documentation link resolves and is published;
+  `test/docs/Capabilities.test.ts` requires every supported or partial row in
+  `docs/CAPABILITIES.md` to cite an existing path and all
   sixteen §10 upgrade checks to be present; `test/docs/Release.test.ts` asserts
   every package registration point and the changeset.
 - **No timing assertions in the correctness suite.** The Appender-versus-
@@ -503,7 +505,7 @@ it.effect("classifies a duplicate key as a constraint failure", () =>
 ```
 
 TRAJS-8 made this green. The full category table and the reason shape are in
-`ERRORS.md`; `DuckdbError.parseMessage` and `DuckdbError.classifyError` are the
+`docs/ERRORS.md`; `DuckdbError.parseMessage` and `DuckdbError.classifyError` are the
 two entry points to test against.
 
 ## Templates

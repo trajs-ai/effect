@@ -80,7 +80,7 @@ export interface QuackTls {
  * `quack_generate_keys(directory := ...)`, which writes `server.pem` and
  * `private_key.pem` and reports the fingerprint. The generated certificate has
  * `CN=localhost` and no subject alternative name, which is enough because the
- * client pins the fingerprint; see `REMOTE.md` for what that means for hostname
+ * client pins the fingerprint; see `docs/REMOTE.md` for what that means for hostname
  * verification.
  *
  * @since 4.0.0

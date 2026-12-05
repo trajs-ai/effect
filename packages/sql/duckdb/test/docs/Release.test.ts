@@ -26,14 +26,14 @@ const packageRoot = path.join(import.meta.dirname, "../..")
 const repoRoot = path.join(packageRoot, "../../..")
 
 const read = (relative: string): Promise<string> => fs.readFile(path.join(repoRoot, relative), "utf8")
-const readJson = async (relative: string): Promise<any> => JSON.parse(await read(relative))
+const readJson = async <A>(relative: string): Promise<A> => JSON.parse(await read(relative)) as A
 
 const PACKAGE = "@effect/sql-duckdb"
 const PIN = /^\d+\.\d+\.\d+(?:-r\.\d+)?$/
 
 describe("@effect/sql-duckdb release registration", () => {
   it("is registered in every repository-level package index", async () => {
-    const rootPackage = await readJson("package.json")
+    const rootPackage = await readJson<{ readonly scripts?: Record<string, string> }>("package.json")
     for (const script of ["test:duckdb", "coverage:duckdb", "bench:duckdb"]) {
       assert.isString(rootPackage.scripts?.[script], `root package.json is missing the ${script} script`)
     }
@@ -45,12 +45,16 @@ describe("@effect/sql-duckdb release registration", () => {
       '"./packages/sql/duckdb/examples/**/*.ts"',
       "the executable README examples must be part of the test TypeScript project"
     )
-    assert.include(await read("vitest.config.ts"), `project("${PACKAGE}", "packages/sql/duckdb")`)
+    assert.match(
+      await read("vitest.config.ts"),
+      /project\(\s*"@effect\/sql-duckdb",\s*"packages\/sql\/duckdb"/,
+      "vitest.config.ts must register the @effect/sql-duckdb project"
+    )
     assert.include(await read("README.md"), "(packages/sql/duckdb)")
   })
 
   it("belongs to the Changesets fixed group and ships a changeset", async () => {
-    const config = await readJson(".changeset/config.json")
+    const config = await readJson<{ readonly fixed?: ReadonlyArray<ReadonlyArray<string>> }>(".changeset/config.json")
     const fixed = (config.fixed ?? []).flat() as ReadonlyArray<string>
     assert.include(fixed, PACKAGE)
 
@@ -61,12 +65,16 @@ describe("@effect/sql-duckdb release registration", () => {
   })
 
   it("pins the native client and matches the fixed-group version", async () => {
-    const manifest = await readJson("packages/sql/duckdb/package.json")
+    const manifest = await readJson<{
+      readonly version: string
+      readonly dependencies?: Record<string, string>
+      readonly files: ReadonlyArray<string>
+    }>("packages/sql/duckdb/package.json")
     const pin = manifest.dependencies?.["@duckdb/node-api"]
     assert.isString(pin)
     assert.match(pin, PIN, "@duckdb/node-api must be an exact version, not a range")
 
-    const effectManifest = await readJson("packages/effect/package.json")
+    const effectManifest = await readJson<{ readonly version: string }>("packages/effect/package.json")
     assert.strictEqual(
       manifest.version,
       effectManifest.version,
@@ -74,18 +82,14 @@ describe("@effect/sql-duckdb release registration", () => {
     )
   })
 
-  it("publishes every document the README links to", async () => {
-    const readme = await fs.readFile(path.join(packageRoot, "README.md"), "utf8")
-    const links = new Set(
-      [...readme.matchAll(/\]\(\.\/([A-Za-z0-9._-]+\.md)\)/g)].map((match) => match[1])
+  it("ships the documentation directory with the package", async () => {
+    const manifest = await readJson<{ readonly files: ReadonlyArray<string> }>("packages/sql/duckdb/package.json")
+    assert.include(manifest.files, "docs/**/*.md", "package.json files must publish docs/**/*.md")
+    assert.isTrue(
+      await fs.access(path.join(packageRoot, "docs", "README.md")).then(() => true, () => false),
+      "docs/README.md must exist as the documentation index"
     )
-    assert.isAbove(links.size, 0, "the README must link to the package documents")
-
-    const manifest = await readJson("packages/sql/duckdb/package.json")
-    const files = manifest.files as ReadonlyArray<string>
-    for (const link of links) {
-      await fs.access(path.join(packageRoot, link))
-      assert.include(files, link, `package.json files must publish ${link}`)
-    }
+    // Link resolution, including the README -> docs links, is checked by
+    // test/docs/Links.test.ts.
   })
 })
