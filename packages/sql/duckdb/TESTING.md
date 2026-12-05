@@ -40,6 +40,7 @@ packages/sql/duckdb/
     Client.test.ts          # existing lifecycle tests
     unit/                   # (add here) pure logic: compiler, codecs, parsing
     integration/            # (add here) real in-memory / file databases
+    fixtures/               # shared .sql scripts and golden inputs
     infrastructure/         # self-tests for fixtures and the templates
     utils/                  # fixtures and assertions; NOT collected as tests
       Database.ts           # makeMemoryDb / makeFileDb / withClient / rawConnection
@@ -65,6 +66,7 @@ Layer choice:
 | -------------- | --------------------- | -------------------------------------------------------------- |
 | unit           | `test/unit`           | compiler output, value conversion, message parsing, pure logic |
 | integration    | `test/integration`    | anything that opens a database, connection or transaction      |
+| fixtures       | `test/fixtures`       | shared SQL scripts and golden inputs referenced by tests       |
 | infrastructure | `test/infrastructure` | tests of the fixtures/assertions themselves                    |
 | type           | `typetest/*.tst.ts`   | public type-level guarantees, via tstyche                      |
 | benchmark      | `benchmark`           | throughput and memory measurements, never correctness          |
