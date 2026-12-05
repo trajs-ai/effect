@@ -168,3 +168,27 @@ it.effect("selects the sqlite dialect branch for shared helpers", () =>
       "sqlite"
     )
   }))
+
+it.effect("selects sqlite through onDialectOrElse as well", () =>
+  Effect.sync(() => {
+    assert.strictEqual(
+      sql.onDialectOrElse({
+        sqlite: () => "sqlite",
+        orElse: () => "other"
+      }),
+      "sqlite"
+    )
+  }))
+
+it.effect("keeps the updateValues text when the compiler is built from makeCompilerSqlite", () =>
+  Effect.sync(() => {
+    assertCompiled(
+      sql`update ${sql("people")} set name = changes.name from ${
+        sql.updateValues([{ id: 1, name: "Ada" }], "changes")
+      } where people.id = changes.id`,
+      [
+        "update \"people\" set name = changes.name from (values (?,?)) AS \"changes\"(\"id\",\"name\") where people.id = changes.id",
+        [1, "Ada"]
+      ]
+    )
+  }))

@@ -21,6 +21,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import type * as SqlClient from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
+import { quoteIdentifier, quoteString } from "./internal/DuckdbSql.ts"
 
 /**
  * Conflict handling for {@link insertQuery}.
@@ -122,22 +123,13 @@ const fail = (
 }
 
 /**
- * Escapes one DuckDB identifier.
- *
- * @stability unstable
- * @category utilities
- * @since 4.0.0
- */
-const escapeSegment = (value: string): string => `"${value.replaceAll("\"", "\"\"")}"`
-
-/**
  * Escapes a DuckDB identifier, quoting every dotted segment.
  *
  * @stability unstable
  * @category utilities
  * @since 4.0.0
  */
-export const escapeIdentifier = (value: string): string => value.split(".").map(escapeSegment).join(".")
+export const escapeIdentifier = quoteIdentifier
 
 /**
  * Escapes a DuckDB string literal.
@@ -146,7 +138,7 @@ export const escapeIdentifier = (value: string): string => value.split(".").map(
  * @category utilities
  * @since 4.0.0
  */
-export const escapeString = (value: string): string => `'${value.replaceAll("'", "''")}'`
+export const escapeString = quoteString
 
 const distinctColumns = (values: ReadonlyArray<Record<string, unknown>>): Array<string> => {
   const columns: Array<string> = []
