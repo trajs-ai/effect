@@ -1,0 +1,135 @@
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { assert, describe, it } from "@effect/vitest"
+import { Context, Effect, Layer } from "effect"
+import { Reactivity } from "effect/reactivity"
+import type * as Client from "effect/sql/SqlClient"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const makeClient = (options: DuckdbClient.DuckdbClientConfig = {}) =>
+  DuckdbClient.make({ filename: ":memory:", ...options }).pipe(Effect.provide(Reactivity.layer))
+
+const withTempDir = <A, E, R>(f: (directory: string) => Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), "effect-duckdb-"))),
+    f,
+    (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true }))
+  )
+
+const databaseNames = (sql: Client.Base) =>
+  sql.unsafe<{ readonly database_name: string }>("SELECT database_name FROM duckdb_databases()").pipe(
+    Effect.map((rows) => rows.map((row) => row.database_name))
+  )
+
+describe("Client", () => {
+  it.effect("runs a select statement", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient()
+      assert.deepStrictEqual(yield* sql`select 1 as ok`, [{ ok: 1 }])
+    }))
+
+  it.effect("maps a failing open to a ConnectionError", () =>
+    Effect.gen(function*() {
+      const error = yield* DuckdbClient.make({
+        filename: join(tmpdir(), `effect-duckdb-missing-${Date.now()}`, "db.duckdb")
+      }).pipe(
+        Effect.provide(Reactivity.layer),
+        Effect.flip
+      )
+      assert.strictEqual(error._tag, "SqlError")
+      assert.strictEqual(error.reason._tag, "ConnectionError")
+    }))
+
+  it.effect("skips the startup ping when disabled", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient({ disableInitialPing: true })
+      assert.deepStrictEqual(yield* sql`select 1 as ok`, [{ ok: 1 }])
+    }))
+
+  it.effect("commits and rolls back transactions", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient()
+      yield* sql`create table test (value integer)`
+
+      yield* sql.withTransaction(sql`insert into test values (1)`)
+      assert.deepStrictEqual(yield* sql`select value from test`, [{ value: 1 }])
+
+      const error = yield* sql.withTransaction(
+        Effect.gen(function*() {
+          yield* sql`insert into test values (2)`
+          return yield* Effect.fail("rollback")
+        })
+      ).pipe(Effect.flip)
+      assert.strictEqual(error, "rollback")
+      assert.deepStrictEqual(yield* sql`select value from test`, [{ value: 1 }])
+    }))
+
+  it.effect("applies query and result name transforms", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient({
+        transformQueryNames: (name) => name === "firstName" ? "first_name" : name,
+        transformResultNames: (name) => name === "first_name" ? "firstName" : name
+      })
+      yield* sql`create table test (first_name text)`
+      yield* sql`insert into test (first_name) values (${"John"})`
+      assert.deepStrictEqual(yield* sql`select ${sql("firstName")} from test`, [{ firstName: "John" }])
+    }))
+
+  it.effect("leases connections from a pool", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient({ connectionStrategy: DuckdbClient.pooledConnections(2) })
+      const results = yield* Effect.forEach(
+        [1, 2, 3, 4],
+        (value) => sql`select ${value} as value`,
+        { concurrency: "unbounded" }
+      )
+      assert.deepStrictEqual(results.map((rows) => rows[0]), [
+        { value: 1 },
+        { value: 2 },
+        { value: 3 },
+        { value: 4 }
+      ])
+    }))
+
+  it.effect("reuses one instance per path and closes it when the client ends", () =>
+    Effect.gen(function*() {
+      yield* withTempDir((directory) =>
+        Effect.gen(function*() {
+          const filename = join(directory, "main.duckdb")
+          const side = join(directory, "side.duckdb")
+
+          yield* Effect.scoped(
+            Effect.gen(function*() {
+              const firstLayer = yield* Layer.build(DuckdbClient.layer({ filename }))
+              const first = Context.get(firstLayer, DuckdbClient.DuckdbClient)
+              yield* first.unsafe(`ATTACH '${side}' AS side_db`)
+
+              // A second layer for the same path shares the instance, so it
+              // sees the database attached through the first one.
+              const secondLayer = yield* Layer.build(DuckdbClient.layer({ filename }))
+              const second = Context.get(secondLayer, DuckdbClient.DuckdbClient)
+              assert.isTrue((yield* databaseNames(second)).includes("side_db"))
+            })
+          )
+
+          // Both clients are closed: the instance was destroyed and a new one
+          // starts without the previously attached database.
+          yield* Effect.scoped(
+            Effect.gen(function*() {
+              const sql = yield* makeClient({ filename })
+              assert.isFalse((yield* databaseNames(sql)).includes("side_db"))
+            })
+          )
+        })
+      )
+    }))
+
+  it.effect("reports failures as SqlError", () =>
+    Effect.gen(function*() {
+      const sql = yield* makeClient()
+      const error = yield* sql`select * from missing_table`.pipe(Effect.flip)
+      assert.strictEqual(error._tag, "SqlError")
+      assert.strictEqual(error.reason._tag, "UnknownError")
+    }))
+})
