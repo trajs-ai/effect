@@ -45,6 +45,31 @@ A compiled statement may contain exactly one SQL statement. Use
 execution returns the last statement's result and only accepts a script without
 parameters.
 
+## Errors
+
+DuckDB reports failures as plain `Error` messages with a `<Category> Error:`
+prefix. The driver maps those categories to structured `SqlErrorReason` values
+and sets `SqlError.isRetryable` from the reason. See
+[ERRORS.md](./ERRORS.md) for the full category → reason → retryability table,
+the fields kept on the cause, and the log-redaction rules.
+
+```ts
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+
+const program = Effect.gen(function*() {
+  const sql = yield* DuckdbClient.DuckdbClient
+  return yield* sql`select * from missing_table`
+})
+
+const recovered = program.pipe(
+  Effect.catchTag(
+    "SqlError",
+    (error) => error.isRetryable ? Effect.logWarning(`retryable: ${error.message}`) : Effect.logError(error.message)
+  )
+)
+```
+
 ## Links
 
 - [Website](https://effect.website): documentation, guides, and news.

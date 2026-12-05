@@ -1,0 +1,111 @@
+# DuckDB error classification
+
+DuckDB 2.0.1 does not expose structured error fields through
+`@duckdb/node-api`. A failure is a plain `Error` whose `errorType`, `code` and
+`errno` are `undefined` and whose `Object.keys` are empty. The only reliable
+signal is the message:
+
+```text
+<Category> Error: <detail>
+
+LINE 1: <sql>
+        ^^^^^
+```
+
+`@effect/sql-duckdb` parses that text once in
+`DuckdbError.parseMessage`, keeps the original message on the cause, and maps
+the category to a structured `SqlErrorReason`. `SqlError.isRetryable` then
+delegates to the reason type, so callers do not have to branch on strings.
+
+## Category → reason → retryability
+
+| DuckDB category                                                             | Reason               | Retryable | Trigger used in the tests                    |
+| --------------------------------------------------------------------------- | -------------------- | --------- | -------------------------------------------- |
+| `Parser Error`                                                              | `SqlSyntaxError`     | no        | `SELEC 1`, `savepoint sp1`                   |
+| `Binder Error`                                                              | `SqlSyntaxError`     | no        | unknown column in `range(1)`                 |
+| `Catalog Error`                                                             | `SqlSyntaxError`     | no        | unknown table / function                     |
+| `Constraint Error`                                                          | `ConstraintError`    | no        | duplicate primary key, `NOT NULL`, `CHECK`   |
+| `Conversion Error`                                                          | `UnknownError`       | no        | `'abc'::integer`                             |
+| `Invalid Input Error`                                                       | `UnknownError`       | no        | `select error('...')`, missing parameters    |
+| `Invalid Input Error` (read-only write)                                     | `AuthorizationError` | no        | `INSERT` against a read-only database        |
+| `TransactionContext Error` (aborted, nested `BEGIN`, no active transaction) | `UnknownError`       | no        | error inside `BEGIN`, `BEGIN` inside `BEGIN` |
+| `TransactionContext Error` (write conflict)                                 | `SerializationError` | yes       | two transactions updating one row            |
+| `TransactionContext Error` (duplicate key at `COMMIT`)                      | `ConstraintError`    | no        | optimistic conflict that violates a key      |
+| `INTERRUPT Error`                                                           | `UnknownError`       | no        | `connection.interrupt()` during a query      |
+| `Resource In Use Error`                                                     | `UnknownError`       | no        | undrained stream, attaching one file twice   |
+| `IO Error`                                                                  | `ConnectionError`    | yes       | `COPY` into a missing directory              |
+| `IO Error` (file lock)                                                      | `LockTimeoutError`   | yes       | another process holds the write lock         |
+| `HTTP Error`                                                                | `ConnectionError`    | yes       | extension download (network, opt-in)         |
+| `Out of Memory Error`                                                       | `UnknownError`       | no        | message-level contract only                  |
+| `Permission Error`                                                          | `AuthorizationError` | no        | message-level contract only                  |
+| `Not Implemented Error`                                                     | `UnknownError`       | no        | message-level contract only                  |
+| `Internal Error`                                                            | `UnknownError`       | no        | message-level contract only                  |
+| anything else                                                               | `UnknownError`       | no        | message-level contract only                  |
+
+The retryable set is exactly: connection/open failures, write conflicts
+(`SerializationError`), file-lock conflicts (`LockTimeoutError`) and statement
+timeouts (`StatementTimeoutError`). DuckDB 2.0.1 has no statement-timeout
+category, so that reason is currently unreachable from this driver.
+
+Syntax, binding, catalog, constraint and authorization failures are never
+retryable, and neither are the categories that fall back to `UnknownError`.
+`Out of Memory` is deliberately not marked retryable: retrying the same query
+without changing the memory limit only repeats the failure.
+
+### Categories without a dedicated reason
+
+`SqlErrorReason` has no transaction-aborted or resource-exhaustion reason, so
+those categories map to `UnknownError` and keep the engine's message. The
+message is still actionable: an aborted transaction says `Current transaction
+is aborted (please ROLLBACK)`, and an undrained stream says `drain or destroy
+it before starting a new query`.
+
+If you need to distinguish them, read the category from the cause:
+
+```ts
+import { DuckdbClient, DuckdbError } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+import type { SqlError } from "effect/sql/SqlError"
+
+const categoryOf = (error: SqlError): string | undefined => {
+  const cause = error.reason.cause
+  return cause instanceof DuckdbError.DuckdbError ? cause.category : undefined
+}
+
+const program = Effect.gen(function*() {
+  const sql = yield* DuckdbClient.DuckdbClient
+  return yield* sql`select * from missing_table`
+}).pipe(
+  Effect.catchTag("SqlError", (error) => Effect.logWarning(`duckdb category: ${categoryOf(error)}`, error.message))
+)
+```
+
+## What the cause keeps
+
+Every classified failure carries a `DuckdbError.DuckdbError` as
+`reason.cause`:
+
+| Field        | Content                                                 |
+| ------------ | ------------------------------------------------------- |
+| `category`   | `Parser`, `TransactionContext`, `Resource In Use`, ...  |
+| `detail`     | message body without the prefix and position block      |
+| `rawMessage` | the exact `Error.message`, including `LINE n:` and SQL  |
+| `location`   | `{ line, sql, caret }` when the engine attached a block |
+| `original`   | the raw driver rejection, for stack traces              |
+
+## Log safety
+
+`SqlError.message` is assembled from the category, a redacted detail and a
+truncated position snippet. String literals are replaced with `'?'` and the
+whole summary is bounded to 240 characters, so a query value cannot leak into a
+log line by accident. The unredacted text remains only on the cause, which is
+not part of the default message.
+
+## Tests
+
+- `test/unit/ErrorClassification.test.ts` — every category, the parser,
+  retryability, unknown-category preservation, redaction and truncation.
+- `test/integration/ErrorClassification.test.ts` — real in-memory and
+  file-backed failures for every category 2.0.1 can raise portably, including
+  `SAVEPOINT`, aborted transactions, write conflicts, read-only writes,
+  undrained streams and `interrupt()`.

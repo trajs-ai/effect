@@ -316,10 +316,12 @@ not worth the maintenance cost today.
 | `collectRows` / `assertStreamRows` | full stream consumption                                         |
 | `jsTypeOf`                         | classifier used by `assertColumnTypes`                          |
 
-`test/utils/Sql.ts` contains `sanitizeSql`, which masks string literals and
-truncates for logs. It is the red → green demonstration: the test was committed
-while the function returned its input, failed on an assertion (not on a missing
-module), and was turned green by the minimal scanner now in place.
+`sanitizeSql` masks string literals and truncates for logs. TRAJS-14 committed
+it red as a demonstration: the test failed on an assertion (not on a missing
+module) while the function returned its input. TRAJS-8 moved the implementation
+to `src/DuckdbError.ts` because classification needs it before a message
+reaches a log line; `test/utils/Sql.ts` now re-exports it so fixtures and the
+driver cannot drift.
 
 ## Fault matrix
 
@@ -338,24 +340,37 @@ category fails loudly.
 | `invalidInput`       | `Invalid Input Error:`      | `select error('...')`                         |
 | `transactionContext` | `TransactionContext Error:` | `rollback` with no transaction                |
 | `nestedTransaction`  | `TransactionContext Error:` | `begin` inside `begin`                        |
+| `savepoint`          | `Parser Error:`             | `savepoint sp1` (not supported on 2.0)        |
 | `resourceInUse`      | `Resource In Use Error:`    | attach the same file twice                    |
 | `io`                 | `IO Error:`                 | `COPY` into a missing directory               |
 | `networkFault`       | `HTTP Error:`               | extension download, **opt-in, needs network** |
 
+Multi-connection and multi-statement failures live next to the table, because
+they need more than one scoped resource or an ignored intermediate failure:
+
+| Helper                      | Category             | Trigger                                      |
+| --------------------------- | -------------------- | -------------------------------------------- |
+| `captureAbortedTransaction` | `TransactionContext` | statement after an error aborted the txn     |
+| `captureOpenResultError`    | `Resource In Use`    | undrained streaming result on one connection |
+| `captureWriteConflict`      | `TransactionContext` | two connections updating the same row        |
+| `interruptQuery`            | `INTERRUPT`          | `connection.interrupt()` on a heavy query    |
+
+`interruptQuery` must run under `it.live` because the query runs on a real
+worker thread. The read-only case is not a table row either: open the file with
+`access_mode: "READ_ONLY"` after closing the writer; 2.0.1 reports the write as
+`Invalid Input Error` and classification turns it into `AuthorizationError`.
+
 Deliberately absent from the default set:
 
-- **Out of Memory** — requires a memory-limited instance and a large query;
-  slow and machine-dependent. Add only as an `it.live` opt-in if TRAJS-8 needs
-  the mapping.
-- **Not Implemented / Internal** — no stable, portable trigger on 2.0.1.
-- **Permission** — 2.0.1 reports "write to a read-only database" as
-  `Invalid Input Error`, not a separate category. Classification must not
-  invent a `Permission Error` prefix the engine never emits.
-
-`interruptQuery` is exported separately: it starts a heavy query on a raw
-connection, calls `connection.interrupt()`, and returns the rejection
-(`INTERRUPT Error: Interrupted!`). It must run under `it.live` because the query
-runs on a real worker thread.
+- **Out of Memory** — a memory limit still spills to disk, so there is no
+  portable in-process trigger. The mapping is pinned by the unit contract.
+- **Not Implemented / Internal** — no stable, portable trigger on 2.0.1; unit
+  contract only.
+- **Permission** — 2.0.1 does not emit a `Permission Error` for a read-only
+  write. Classification must not invent the prefix; it reads the read-only
+  detail instead.
+- **Statement timeout** — 2.0.1 has no `statement_timeout` setting, so
+  `StatementTimeoutError` is currently unreachable.
 
 ## CI, coverage, benchmark
 
@@ -370,8 +385,8 @@ file PRs to `feat/duckdb` would have no CI at all.
 - **Timeout**: 15 minutes per job. Package tests set `testTimeout: 15_000` and
   `retry: 0`; a hang is a defect, not a flaky test.
 - **Coverage**: `pnpm --dir packages/sql/duckdb coverage`, uploaded as an
-  artifact. Current baseline is statements 81.66%, branches 76.31%, functions
-  76.78%, lines 80.35%; thresholds are 80/75/75/80. Raise them as TRAJS-5/6/8
+  artifact. Current baseline is statements 87.47%, branches 81.95%, functions
+  85.29%, lines 87.52%; thresholds are 80/75/75/80. Raise them as TRAJS-5/6/8
   add behavior — do not lower them to make a change pass.
   `src/index.ts` is a generated barrel and is excluded.
 - **Benchmark**: `pnpm --dir packages/sql/duckdb bench` runs with
@@ -450,17 +465,18 @@ import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import { assertSqlError, captureFault, faults, withFileClient } from "../utils/index.ts"
 
-it.effect("classifies a duplicate key as UniqueViolation", () =>
+it.effect("classifies a duplicate key as a constraint failure", () =>
   withFileClient((client, database) =>
     Effect.gen(function*() {
       const error = yield* captureFault(client, faults.unique, database)
-      assertSqlError(error, { reason: "UniqueViolation", retryable: false })
+      assertSqlError(error, { reason: "ConstraintError", retryable: false })
     })
   ))
 ```
 
-The last example is intentionally red today: the current client maps every
-execution failure to `UnknownError`. TRAJS-8 starts by making it green.
+TRAJS-8 made this green. The full category table and the reason shape are in
+`ERRORS.md`; `DuckdbError.parseMessage` and `DuckdbError.classifyError` are the
+two entry points to test against.
 
 ## Templates
 
@@ -481,8 +497,8 @@ All three pass with the current implementation and are type-checked by
   large-data path for benchmarks.
 - No automatic retry: deliberate. If a test is flaky, fix the race instead of
   adding retries.
-- `sanitizeSql` currently lives in the test utilities. When TRAJS-8 adds SQL to
-  error logs, move the implementation into `src` and keep this test as the
-  contract.
 - `test/utils/Faults.ts` does not cover Out of Memory, Not Implemented or
-  Internal errors; the reasons and blockers are listed in the fault matrix.
+  Internal errors; the reasons and blockers are listed in the fault matrix, and
+  the message-level mapping is pinned by `test/unit/ErrorClassification.test.ts`.
+- `StatementTimeoutError` cannot be reached from 2.0.1 because the engine has
+  no statement timeout setting. Revisit when DuckDB adds one.

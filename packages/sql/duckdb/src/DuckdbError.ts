@@ -9,10 +9,31 @@
  * that text once, keeps the raw message on the cause, and maps the category to
  * a structured `SqlErrorReason` with the retry semantics stored in the reason.
  *
+ * The mapping is intentionally conservative:
+ *
+ * - syntax, binding, catalog, constraint and permission failures are never
+ *   retryable;
+ * - connection, lock-conflict and transaction-conflict failures are retryable
+ *   because the reason type is (`ConnectionError`, `LockTimeoutError`,
+ *   `SerializationError`);
+ * - categories that `SqlErrorReason` has no dedicated reason for (transaction
+ *   aborted, out of memory, `Resource In Use`, `INTERRUPT`, `Not Implemented`,
+ *   `Internal`, conversion and invalid input) map to `UnknownError`, which is
+ *   not retryable, while the cause keeps the original category and message.
+ *
  * @stability unstable
  * @since 4.0.0
  */
-import { ConnectionError, type SqlErrorReason, UnknownError } from "effect/sql/SqlError"
+import {
+  AuthorizationError,
+  ConnectionError,
+  ConstraintError,
+  LockTimeoutError,
+  SerializationError,
+  type SqlErrorReason,
+  SqlSyntaxError,
+  UnknownError
+} from "effect/sql/SqlError"
 
 /**
  * Position block attached to a DuckDB error message.
@@ -35,24 +56,14 @@ export interface DuckdbErrorLocation {
  * @since 4.0.0
  */
 export interface DuckdbErrorDetails {
+  /** DuckDB category without the trailing ` Error`, such as `Binder`. */
   readonly category: string
+  /** Message body with the category prefix and position block removed. */
   readonly detail: string
+  /** The exact `Error.message` DuckDB produced. */
   readonly rawMessage: string
+  /** `LINE n:` position block, when the engine attached one. */
   readonly location?: DuckdbErrorLocation | undefined
-}
-
-/**
- * Error carried as the `cause` of a classified `SqlError`.
- *
- * @stability unstable
- * @category errors
- * @since 4.0.0
- */
-export class DuckdbError extends Error {
-  readonly category = "Unknown"
-  readonly detail = ""
-  readonly rawMessage = ""
-  readonly location: DuckdbErrorLocation | undefined = undefined
 }
 
 /**
@@ -65,29 +76,188 @@ export class DuckdbError extends Error {
 export const REDACTED_LITERAL = "'?'"
 
 /**
- * Makes SQL safe to log by masking string literals and truncating.
+ * Makes SQL safe to put in a log line: string literals are replaced with
+ * {@link REDACTED_LITERAL} and the text is truncated.
+ *
+ * **Details**
+ *
+ * The scanner understands SQL's doubled-quote escape (`'it''s'`); it does not
+ * attempt to parse dollar-quoted strings or dialect-specific escapes. Error
+ * classification uses it for the summary carried by `SqlError.message`, while
+ * the unredacted message stays on the cause for debugging.
  *
  * @stability unstable
  * @category converting
  * @since 4.0.0
  */
-export const sanitizeSql = (sql: string, _maxLength = 200): string => sql
+export const sanitizeSql = (sql: string, maxLength = 200): string => {
+  let redacted = ""
+  let index = 0
+  while (index < sql.length) {
+    if (sql[index] !== "'") {
+      redacted += sql[index]
+      index++
+      continue
+    }
+    // Skip the literal, honoring SQL's doubled-quote escape.
+    redacted += REDACTED_LITERAL
+    index++
+    while (index < sql.length) {
+      if (sql[index] === "'") {
+        if (sql[index + 1] === "'") {
+          index += 2
+          continue
+        }
+        index++
+        break
+      }
+      index++
+    }
+  }
+  return redacted.length <= maxLength ? redacted : `${redacted.slice(0, maxLength)}...`
+}
+
+const LOCATION_PATTERN = /\n+[ \t]*LINE (?<line>\d+): (?<sql>[^\n]*)\n[ \t]*(?<caret>\^+)/
+// Some driver paths prepend context, for example
+// `Failed to extract statements: Parser Error: ...`, so the prefix is found
+// anywhere in the message rather than anchored at the start.
+const PREFIX_PATTERN = /(?<category>[A-Za-z][A-Za-z ]*?) Error: (?<detail>[\s\S]*)$/
 
 /**
  * Parses a DuckDB error message into its category, detail and position block.
  *
+ * **Example** (Parsing a parser error)
+ *
+ * ```ts
+ * parseMessage(`Parser Error: syntax error at or near "SELEC"\n\nLINE 1: SELEC 1\n        ^^^^^`)
+ * // { category: "Parser", detail: `syntax error at or near "SELEC"`, ... }
+ * ```
+ *
  * @stability unstable
  * @category converting
  * @since 4.0.0
  */
-export const parseMessage = (message: string): DuckdbErrorDetails => ({
-  category: "Unknown",
-  detail: message,
-  rawMessage: message
-})
+export const parseMessage = (message: string): DuckdbErrorDetails => {
+  const locationMatch = LOCATION_PATTERN.exec(message)
+  const head = locationMatch === null ? message : message.slice(0, locationMatch.index)
+  const prefix = PREFIX_PATTERN.exec(head)
+  const category = prefix === null ? "Unknown" : prefix.groups!["category"].trim()
+  const detail = (prefix === null ? head : prefix.groups!["detail"]).trim()
+  const location = locationMatch === null
+    ? undefined
+    : {
+      line: Number(locationMatch.groups!["line"]),
+      sql: locationMatch.groups!["sql"],
+      caret: locationMatch.groups!["caret"]
+    }
+  return { category: category.length === 0 ? "Unknown" : category, detail, rawMessage: message, location }
+}
+
+/**
+ * Error carried as the `cause` of a classified `SqlError`.
+ *
+ * **Details**
+ *
+ * `message` is the original DuckDB message, so the standard cause-printing
+ * helpers keep working. The parsed `category`, `detail` and `location` are
+ * exposed as fields for tests and for callers that branch on the DuckDB
+ * category without re-parsing text.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.0.0
+ */
+export class DuckdbError extends Error {
+  readonly category: string
+  readonly detail: string
+  readonly rawMessage: string
+  readonly location: DuckdbErrorLocation | undefined
+  readonly original: unknown
+
+  constructor(details: DuckdbErrorDetails, original: unknown) {
+    super(details.rawMessage)
+    this.name = "DuckdbError"
+    this.category = details.category
+    this.detail = details.detail
+    this.rawMessage = details.rawMessage
+    this.location = details.location
+    this.original = original
+  }
+}
+
+const messageOf = (cause: unknown): string => {
+  if (cause instanceof Error) {
+    return cause.message
+  }
+  if (typeof cause === "string") {
+    return cause
+  }
+  if (typeof cause === "object" && cause !== null && "message" in cause) {
+    const message = (cause as { readonly message?: unknown }).message
+    if (typeof message === "string") {
+      return message
+    }
+  }
+  return String(cause)
+}
+
+const isReadOnlyViolation = (detail: string): boolean => /read[- ]only/i.test(detail)
+const isLockConflict = (detail: string): boolean => /conflicting lock is held/i.test(detail)
+const isConstraintConflict = (detail: string): boolean => /constraint violation|duplicate key/i.test(detail)
+const isWriteConflict = (detail: string): boolean => /conflict/i.test(detail)
+
+const summarize = (details: DuckdbErrorDetails, maxLength: number): string => {
+  const location = details.location === undefined
+    ? ""
+    : ` [LINE ${details.location.line}: ${sanitizeSql(details.location.sql, 80)}]`
+  const summary = `${details.category} Error: ${sanitizeSql(details.detail, maxLength)}${location}`
+  return summary.length <= maxLength ? summary : `${summary.slice(0, maxLength)}...`
+}
+
+const reasonFor = (
+  details: DuckdbErrorDetails,
+  props: { readonly cause: unknown; readonly message: string; readonly operation: string },
+  fallback: "connection" | "unknown"
+): SqlErrorReason => {
+  switch (details.category) {
+    case "Parser":
+    case "Binder":
+    case "Catalog":
+      return new SqlSyntaxError(props)
+    case "Constraint":
+      return new ConstraintError(props)
+    case "Permission":
+      return new AuthorizationError(props)
+    case "Invalid Input":
+      // 2.0.1 reports a write on a read-only database as Invalid Input, so the
+      // permission behavior has to be read from the detail.
+      return isReadOnlyViolation(details.detail) ? new AuthorizationError(props) : new UnknownError(props)
+    case "TransactionContext":
+      // A duplicate key that only surfaces at COMMIT is still a constraint
+      // failure, not a conflict worth retrying.
+      if (isConstraintConflict(details.detail)) {
+        return new ConstraintError(props)
+      }
+      return isWriteConflict(details.detail) ? new SerializationError(props) : new UnknownError(props)
+    case "IO":
+      return isLockConflict(details.detail) ? new LockTimeoutError(props) : new ConnectionError(props)
+    case "HTTP":
+      return new ConnectionError(props)
+    default:
+      return fallback === "connection" ? new ConnectionError(props) : new UnknownError(props)
+  }
+}
 
 /**
  * Classifies a DuckDB failure into a structured `SqlErrorReason`.
+ *
+ * **Details**
+ *
+ * `cause` may be the raw driver rejection or an already wrapped
+ * {@link DuckdbError}. `message` is the operation context added by the client.
+ * `fallback` selects the reason for an unrecognized category: `"connection"`
+ * is used while opening a database or connection, `"unknown"` while executing
+ * a statement.
  *
  * @stability unstable
  * @category converting
@@ -98,7 +268,15 @@ export const classifyError = (
   message: string,
   operation: string,
   fallback: "connection" | "unknown" = "unknown"
-): SqlErrorReason =>
-  fallback === "connection"
-    ? new ConnectionError({ cause, message, operation })
-    : new UnknownError({ cause, message, operation })
+): SqlErrorReason => {
+  if (cause instanceof DuckdbError) {
+    return reasonFor(cause, { cause, message: `${message}: ${summarize(cause, 240)}`, operation }, fallback)
+  }
+  const details = parseMessage(messageOf(cause))
+  const structured = new DuckdbError(details, cause)
+  return reasonFor(
+    details,
+    { cause: structured, message: `${message}: ${summarize(details, 240)}`, operation },
+    fallback
+  )
+}
