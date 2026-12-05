@@ -44,6 +44,11 @@
     "CLAUDE.md",
     "ai-docs/**/*",
     "CAPABILITIES.md",
+    "TYPES.md",
+    "TRANSACTIONS.md",
+    "REMOTE.md",
+    "MIGRATIONS.md",
+    "ERRORS.md",
     "examples/**/*.ts"
   ],
   "publishConfig": {

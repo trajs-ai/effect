@@ -135,23 +135,6 @@ const mapAppendFailure = (
 }
 
 /**
- * Wraps an existing driver appender. The wrapper owns the appender and closes
- * it when the scope ends.
- *
- * @stability unstable
- * @category constructors
- * @since 4.0.0
- */
-export const make = (
-  raw: Duckdb.DuckDBAppender,
-  table: string
-): Effect.Effect<DuckdbAppender, DuckdbAppenderError, Scope.Scope> =>
-  Effect.acquireRelease(
-    Effect.sync(() => new WrappedAppender(raw, table)),
-    (appender) => appender.release
-  )
-
-/**
  * Creates an appender on the given connection. The appender is closed when the
  * scope ends.
  *
@@ -163,32 +146,21 @@ export const makeAppender = (
   connection: Duckdb.DuckDBConnection,
   table: string
 ): Effect.Effect<DuckdbAppender, DuckdbAppenderError, Scope.Scope> =>
-  Effect.gen(function*() {
-    const raw = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => connection.createAppender(table),
-        catch: (cause) =>
-          new DuckdbAppenderError({
-            message: `DuckdbAppender: failed to create an appender for "${table}": ${errorMessage(cause)}`,
-            reason: "CreateFailed",
-            table,
-            pendingRows: 0,
-            rowsLost: false,
-            cause
-          })
-      }),
-      (raw) =>
-        Effect.sync(() => {
-          try {
-            raw.closeSync()
-          } catch {
-            // The scope is already unwinding; a second failure would mask the
-            // original defect. The explicit `close` effect reports errors.
-          }
+  Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () => connection.createAppender(table),
+      catch: (cause) =>
+        new DuckdbAppenderError({
+          message: `DuckdbAppender: failed to create an appender for "${table}": ${errorMessage(cause)}`,
+          reason: "CreateFailed",
+          table,
+          pendingRows: 0,
+          rowsLost: false,
+          cause
         })
-    )
-    return new WrappedAppender(raw, table)
-  })
+    }).pipe(Effect.map((raw) => new WrappedAppender(raw, table))),
+    (appender) => appender.release
+  )
 
 /**
  * Opens a dedicated connection from `instance`, creates an appender on it, and
@@ -222,7 +194,9 @@ export const fromInstance = (
   })
 
 /**
- * Runs `f` with a scoped appender on `connection`.
+ * Runs `f` with an appender that is closed as soon as `f` returns, fails or is
+ * interrupted. The appender never escapes the callback: holding the reference
+ * past `f` only yields `DuckdbAppenderError` with reason `"Closed"`.
  *
  * @stability unstable
  * @category combinators
@@ -232,7 +206,8 @@ export const withAppender = <A, E, R>(
   connection: Duckdb.DuckDBConnection,
   table: string,
   f: (appender: DuckdbAppender) => Effect.Effect<A, E, R>
-): Effect.Effect<A, E | DuckdbAppenderError, R | Scope.Scope> => Effect.flatMap(makeAppender(connection, table), f)
+): Effect.Effect<A, E | DuckdbAppenderError, R> =>
+  Effect.scoped(makeAppender(connection, table)).pipe(Effect.flatMap(f))
 
 class WrappedAppender implements DuckdbAppender {
   readonly raw: Duckdb.DuckDBAppender

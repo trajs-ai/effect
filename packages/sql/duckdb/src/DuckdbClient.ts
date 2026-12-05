@@ -45,6 +45,7 @@ import {
 } from "./DuckdbPool.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 import { attachStatement, type DuckdbAttachConfig, type DuckdbAttachType } from "./internal/DuckdbAttach.ts"
+import { compileAndRun } from "./internal/DuckdbExecute.ts"
 
 export {
   attachStatement,
@@ -323,19 +324,7 @@ export const make = (
       config: options,
       instance,
       insertQuery: <A extends object = Record<string, unknown>>(insertOptions: DuckdbInsertOptions) =>
-        Effect.try({
-          try: () => compileInsert(insertOptions),
-          catch: (cause) =>
-            new SqlError({
-              reason: new UnknownError({
-                message: cause instanceof Error ? cause.message : String(cause),
-                operation: "insert",
-                cause
-              })
-            })
-        }).pipe(
-          Effect.flatMap((query) => client.unsafe<A>(query.sql, query.params))
-        )
+        compileAndRun<A>(client, "insert", () => compileInsert(insertOptions))
     })
   })
 

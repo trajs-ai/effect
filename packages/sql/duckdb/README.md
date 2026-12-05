@@ -448,8 +448,9 @@ the buffer. The Appender has two constraints worth planning for:
   reported, never silent. Rows already flushed stay committed.
 
 `makeAppender(connection, table)` wraps a connection you own;
-`withAppender(connection, table, f)` is the callback form. `appendAll(rows)`
-appends a batch and returns how many rows it accepted.
+`withAppender(connection, table, f)` is the callback form and closes the
+appender as soon as `f` returns. `appendAll(rows)` appends a batch and returns
+how many rows it accepted.
 
 ### COPY
 

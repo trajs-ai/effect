@@ -30,16 +30,18 @@ describe("Client", () => {
     }))
 
   it.effect("maps a failing open to a ConnectionError", () =>
-    Effect.gen(function*() {
-      const error = yield* DuckdbClient.make({
-        filename: join(tmpdir(), `effect-duckdb-missing-${Date.now()}`, "db.duckdb")
-      }).pipe(
-        Effect.provide(Reactivity.layer),
-        Effect.flip
-      )
-      assert.strictEqual(error._tag, "SqlError")
-      assert.strictEqual(error.reason._tag, "ConnectionError")
-    }))
+    withTempDir((directory) =>
+      Effect.gen(function*() {
+        const error = yield* DuckdbClient.make({
+          filename: join(directory, "missing", "db.duckdb")
+        }).pipe(
+          Effect.provide(Reactivity.layer),
+          Effect.flip
+        )
+        assert.strictEqual(error._tag, "SqlError")
+        assert.strictEqual(error.reason._tag, "ConnectionError")
+      })
+    ))
 
   it.effect("skips the startup ping when disabled", () =>
     Effect.gen(function*() {

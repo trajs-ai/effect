@@ -18,9 +18,6 @@
  * @since 4.0.0
  */
 import * as Data from "effect/Data"
-import * as Effect from "effect/Effect"
-import type * as SqlClient from "effect/sql/SqlClient"
-import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { quoteIdentifier, quoteString } from "./internal/DuckdbSql.ts"
 
 /**
@@ -259,29 +256,3 @@ export const insertQuery = (options: DuckdbInsertOptions): DuckdbInsertStatement
 
   return { sql, params }
 }
-
-/**
- * Executes {@link insertQuery} with the given SQL client and returns the
- * `RETURNING` rows, or an empty array when no projection is requested.
- *
- * @stability unstable
- * @category combinators
- * @since 4.0.0
- */
-export const insert = <A extends object = Readonly<Record<string, unknown>>>(
-  client: SqlClient.SqlClient,
-  options: DuckdbInsertOptions
-): Effect.Effect<ReadonlyArray<A>, SqlError> =>
-  Effect.try({
-    try: () => insertQuery(options),
-    catch: (cause) =>
-      new SqlError({
-        reason: new UnknownError({
-          message: cause instanceof Error ? cause.message : String(cause),
-          operation: "insert",
-          cause
-        })
-      })
-  }).pipe(
-    Effect.flatMap((query) => client.unsafe<A>(query.sql, query.params))
-  )
