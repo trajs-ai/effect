@@ -6,106 +6,35 @@
  * A DuckDB prepared statement can only contain one SQL statement, while an
  * unprepared `run` executes a whole script and returns the last result. The
  * driver therefore has to tell the two shapes apart before it executes a
- * compiled statement. The scanner below is deliberately lexical: it only
- * understands quoting and comments, and never rewrites the SQL, so Friendly
- * SQL survives untouched.
+ * compiled statement. Instead of re-implementing DuckDB's lexer, it asks the
+ * engine: `DuckDBConnection.extractStatements` reports how the parser splits
+ * the input, so string literals (`'...'`, `E'...'`, `$$...$$`), comments and
+ * quoted identifiers are exactly whatever the engine says they are.
  *
  * @internal
  * @since 4.0.0
  */
 
-const isWhitespace = (char: string): boolean => char === " " || char === "\t" || char === "\n" || char === "\r"
-
-const dollarQuoteTag = /^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/
-
-/**
- * Skips a quoted region, including doubled closing quotes, and returns the
- * index just after it. An unterminated region consumes the rest of the input.
- */
-const skipQuoted = (sql: string, start: number, quote: string): number => {
-  let index = start + 1
-  while (index < sql.length) {
-    if (sql[index] === quote) {
-      if (sql[index + 1] === quote) {
-        index += 2
-        continue
-      }
-      return index + 1
-    }
-    index++
-  }
-  return index
-}
+import type * as Duckdb from "@duckdb/node-api"
+import * as Effect from "effect/Effect"
 
 /**
- * Reports whether `sql` contains more than one statement.
+ * Counts the statements DuckDB's parser sees in `sql`.
  *
- * Semicolons inside single-quoted strings, quoted identifiers, line comments,
- * block comments and dollar-quoted strings do not separate statements. A
- * trailing semicolon does not turn one statement into two.
+ * Returns `undefined` when the engine cannot extract statements, which happens
+ * for empty input and for syntax errors. The caller then lets execution report
+ * the real failure, so DuckDB's own message and classification are preserved.
  *
  * @internal
  * @since 4.0.0
  */
-export const hasMultipleStatements = (sql: string): boolean => {
-  let index = 0
-  let statements = 0
-  let hasContent = false
-
-  while (index < sql.length) {
-    const char = sql[index]
-
-    if (char === "'" || char === "\"") {
-      hasContent = true
-      index = skipQuoted(sql, index, char)
-      continue
-    }
-
-    if (char === "-" && sql[index + 1] === "-") {
-      index += 2
-      while (index < sql.length && sql[index] !== "\n") {
-        index++
-      }
-      continue
-    }
-
-    if (char === "/" && sql[index + 1] === "*") {
-      const end = sql.indexOf("*/", index + 2)
-      index = end === -1 ? sql.length : end + 2
-      continue
-    }
-
-    if (char === "$") {
-      const match = dollarQuoteTag.exec(sql.slice(index))
-      if (match !== null) {
-        const tag = match[0]
-        const end = sql.indexOf(tag, index + tag.length)
-        hasContent = true
-        index = end === -1 ? sql.length : end + tag.length
-        continue
-      }
-    }
-
-    if (char === ";") {
-      if (hasContent) {
-        statements++
-        if (statements > 1) {
-          return true
-        }
-      }
-      hasContent = false
-      index++
-      continue
-    }
-
-    if (!isWhitespace(char)) {
-      hasContent = true
-    }
-    index++
-  }
-
-  if (hasContent) {
-    statements++
-  }
-  return statements > 1
-}
+export const countStatements = (
+  connection: Duckdb.DuckDBConnection,
+  sql: string
+): Effect.Effect<number | undefined> =>
+  Effect.promise(() =>
+    connection.extractStatements(sql).then(
+      (extracted) => extracted.count,
+      () => undefined
+    )
+  )

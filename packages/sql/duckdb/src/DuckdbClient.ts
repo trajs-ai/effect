@@ -38,7 +38,7 @@ import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
 import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
 import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
-import { hasMultipleStatements } from "./internal/DuckdbStatements.ts"
+import { countStatements } from "./internal/DuckdbStatements.ts"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const ATTR_DB_NAMESPACE = "db.namespace"
@@ -498,12 +498,25 @@ const makeConnection = (
         operation
       ).pipe(Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))))
 
-    const run = (sql: string, params: ReadonlyArray<unknown>) => {
-      if (hasMultipleStatements(sql)) {
-        return Effect.fail(multipleStatementsError(sql))
-      }
-      return runStatement(sql, params, "DuckdbClient: Failed to execute statement", "execute")
-    }
+    /**
+     * Rejects a statement the engine parses as more than one statement.
+     *
+     * The engine is the authority on statement boundaries, so the count comes
+     * from `extractStatements` rather than a driver-side lexer. When the input
+     * cannot be extracted (empty input or a syntax error) execution proceeds
+     * and reports DuckDB's own error.
+     */
+    const rejectMultipleStatements = (sql: string) =>
+      Effect.flatMap(
+        countStatements(raw, sql),
+        (count) => count !== undefined && count > 1 ? Effect.fail(multipleStatementsError(sql)) : Effect.void
+      )
+
+    const run = (sql: string, params: ReadonlyArray<unknown>) =>
+      Effect.flatMap(
+        rejectMultipleStatements(sql),
+        () => runStatement(sql, params, "DuckdbClient: Failed to execute statement", "execute")
+      )
 
     const runUnprepared = (sql: string, params: ReadonlyArray<unknown>) =>
       runStatement(sql, params, "DuckdbClient: Failed to execute unprepared statement", "executeUnprepared")
@@ -513,20 +526,20 @@ const makeConnection = (
      * row has been fetched, so the connection stays busy until the result is
      * read to the end or closed.
      */
-    const openStream = (sql: string, params: ReadonlyArray<unknown>) => {
-      if (hasMultipleStatements(sql)) {
-        return Effect.fail(multipleStatementsError(sql))
-      }
-      return withInterrupt(
-        raw,
-        async () => raw.stream(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params)),
-        "DuckdbClient: Failed to execute streaming statement",
-        "stream"
-      ).pipe(
-        Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))),
-        Effect.map((result) => ({ result, streamState: newStreamState() }))
+    const openStream = (sql: string, params: ReadonlyArray<unknown>) =>
+      Effect.flatMap(
+        rejectMultipleStatements(sql),
+        () =>
+          withInterrupt(
+            raw,
+            async () => raw.stream(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params)),
+            "DuckdbClient: Failed to execute streaming statement",
+            "stream"
+          ).pipe(
+            Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))),
+            Effect.map((result) => ({ result, streamState: newStreamState() }))
+          )
       )
-    }
 
     return identity<DuckdbConnection>({
       isTransaction: () => state.inTransaction,
