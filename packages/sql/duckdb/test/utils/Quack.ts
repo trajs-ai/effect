@@ -35,6 +35,8 @@ export interface QuackServer {
   /** Shared token the client must present. */
   readonly token: string
   readonly port: number
+  /** TLS material when the server runs over HTTPS; `undefined` when plain. */
+  readonly tls: QuackTls | undefined
   readonly exec: (sql: string) => Effect.Effect<void, SqlError>
   readonly query: (sql: string) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, SqlError>
   /** Stops accepting new connections; already attached clients may keep working. */
@@ -53,6 +55,45 @@ export interface QuackServerOptions {
   readonly token?: string | undefined
   /** Statements executed before the server starts, such as table setup. */
   readonly setup?: ReadonlyArray<string> | undefined
+  /** Serve over HTTPS instead of plaintext HTTP. */
+  readonly tls?: QuackTlsOptions | undefined
+}
+
+/**
+ * Where the fixture's TLS certificate and key live, plus the SHA-256
+ * fingerprint a client pins with `ssl_fingerprint`.
+ *
+ * @since 4.0.0
+ */
+export interface QuackTls {
+  readonly certFile: string
+  readonly keyFile: string
+  readonly fingerprint: string
+}
+
+/**
+ * Options for an HTTPS Quack server.
+ *
+ * **Details**
+ *
+ * Without `certFile`/`keyFile`, the fixture calls
+ * `quack_generate_keys(directory := ...)`, which writes `server.pem` and
+ * `private_key.pem` and reports the fingerprint. The generated certificate has
+ * `CN=localhost` and no subject alternative name, which is enough because the
+ * client pins the fingerprint; see `REMOTE.md` for what that means for hostname
+ * verification.
+ *
+ * @since 4.0.0
+ */
+export interface QuackTlsOptions {
+  /** Directory that receives generated key material. */
+  readonly directory: string
+  /** Existing PEM certificate; generated when omitted with `keyFile`. */
+  readonly certFile?: string | undefined
+  /** Existing PEM private key; generated when omitted with `certFile`. */
+  readonly keyFile?: string | undefined
+  /** Passed to `quack_serve`; allows requests whose Host header differs. */
+  readonly allowOtherHostname?: boolean | undefined
 }
 
 const DEFAULT_TOKEN = "quack-test-token"
@@ -129,8 +170,65 @@ export const ensureQuack = (
     yield* run(connection, "LOAD quack")
   })
 
-const serveStatement = (uri: string, token: string): string =>
-  `SELECT * FROM quack_serve(listen_uri := '${uri}', disable_ssl := true, token := '${token}')`
+const stringLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`
+
+const serveStatement = (
+  uri: string,
+  token: string,
+  tls: QuackTlsOptions | undefined,
+  generated: { readonly certFile: string; readonly keyFile: string } | undefined
+): string => {
+  if (tls === undefined) {
+    return `SELECT * FROM quack_serve(listen_uri := ${stringLiteral(uri)}, disable_ssl := true, token := ${
+      stringLiteral(token)
+    })`
+  }
+  const certFile = tls.certFile ?? generated!.certFile
+  const keyFile = tls.keyFile ?? generated!.keyFile
+  return `SELECT * FROM quack_serve(listen_uri := ${stringLiteral(uri)}, disable_ssl := false, ssl_cert_file := ${
+    stringLiteral(certFile)
+  }, ssl_key_file := ${stringLiteral(keyFile)}, allow_other_hostname := ${
+    tls.allowOtherHostname === true ? "true" : "false"
+  }, token := ${stringLiteral(token)})`
+}
+
+const generateKeys = (
+  connection: Duckdb.DuckDBConnection,
+  directory: string
+): Effect.Effect<{ readonly certFile: string; readonly keyFile: string }, SqlError> =>
+  Effect.flatMap(
+    run(connection, `SELECT * FROM quack_generate_keys(directory := ${stringLiteral(directory)})`),
+    (reader) => {
+      const row = reader.getRowObjectsJS()[0]
+      const certFile = row?.["cert_file"]
+      const keyFile = row?.["key_file"]
+      if (typeof certFile !== "string" || typeof keyFile !== "string") {
+        return Effect.fail(
+          sqlError("Quack fixture: quack_generate_keys did not return a certificate and key", undefined)
+        )
+      }
+      return Effect.succeed({ certFile, keyFile })
+    }
+  )
+
+const fingerprintOf = (
+  connection: Duckdb.DuckDBConnection,
+  uri: string
+): Effect.Effect<string, SqlError> =>
+  Effect.flatMap(
+    run(connection, `SELECT info FROM quack_server_list() WHERE listen_uri = ${stringLiteral(uri)}`),
+    (reader) => {
+      const info = reader.getRowObjectsJS()[0]?.["info"]
+      const fingerprint = Array.isArray(info)
+        ? (info as ReadonlyArray<{ readonly key?: unknown; readonly value?: unknown }>).find((entry) =>
+          entry.key === "ssl_fingerprint"
+        )?.value
+        : undefined
+      return typeof fingerprint === "string"
+        ? Effect.succeed(fingerprint)
+        : Effect.fail(sqlError("Quack fixture: the HTTPS server did not report an ssl_fingerprint", undefined))
+    }
+  )
 
 /**
  * Starts a Quack server in the current process and stops it when the scope
@@ -152,8 +250,20 @@ export const quackServer = (
     const query: QuackServer["query"] = (sql) => Effect.map(run(connection, sql), (reader) => reader.getRowObjectsJS())
 
     yield* Effect.forEach(options.setup ?? [], exec, { discard: true })
-    const serve = exec(serveStatement(uri, token))
+    const generated =
+      options.tls !== undefined && (options.tls.certFile === undefined || options.tls.keyFile === undefined)
+        ? yield* generateKeys(connection, options.tls.directory)
+        : undefined
+    const serve = exec(serveStatement(uri, token, options.tls, generated))
     yield* serve
+
+    const tls = options.tls === undefined
+      ? undefined
+      : {
+        certFile: options.tls.certFile ?? generated!.certFile,
+        keyFile: options.tls.keyFile ?? generated!.keyFile,
+        fingerprint: yield* fingerprintOf(connection, uri)
+      }
 
     const stop = exec(`CALL quack_stop('${uri}')`).pipe(Effect.ignore)
     yield* Effect.addFinalizer(() => stop)
@@ -161,6 +271,7 @@ export const quackServer = (
       uri,
       token,
       port,
+      tls,
       exec,
       query,
       stop,
