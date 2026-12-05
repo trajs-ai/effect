@@ -97,6 +97,21 @@ describe("Statement", () => {
     ])
   })
 
+  it("makeCompilerSqlite renders updateValues through a caller-supplied hook", () => {
+    const compiler = Statement.makeCompilerSqlite(undefined, (placeholders, alias, columns, values, returning) => [
+      `(values ${placeholders}) AS ${alias}${columns}${returning ? ` RETURNING ${returning[0]}` : ""}`,
+      returning ? values.flat().concat(returning[1]) : values.flat()
+    ])
+    const fragment = Statement.fragment([
+      Statement.recordUpdateHelper([{ id: 1, name: "Ada" }], "changes")
+    ])
+
+    assert.deepStrictEqual(compiler.compile(fragment, false), [
+      "(values (?,?)) AS \"changes\"(\"id\",\"name\")",
+      [1, "Ada"]
+    ])
+  })
+
   it("binds plain objects shaped like fragments or segments as parameters", () => {
     const sql = Statement.make({} as any, Statement.makeCompilerSqlite(), [], undefined)
     const fragmentLike = {

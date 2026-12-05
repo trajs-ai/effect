@@ -1211,11 +1211,21 @@ const CompilerProto = {
  * Creates a SQLite compiler that uses `?` placeholders and quoted identifiers,
  * optionally transforming identifier names before escaping.
  *
+ * **Details**
+ *
+ * Dialects that share SQLite's placeholder and identifier rules but render
+ * `updateValues` differently, such as DuckDB, can pass `onRecordUpdate`. It
+ * receives the already-rendered placeholders, alias and columns and defaults to
+ * omitting the helper when no hook is given.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const makeCompilerSqlite = (transform?: ((_: string) => string) | undefined): Compiler =>
+export const makeCompilerSqlite = (
+  transform?: ((_: string) => string) | undefined,
+  onRecordUpdate: CompilerOptions["onRecordUpdate"] = () => ["", []]
+): Compiler =>
   makeCompiler({
     dialect: "sqlite",
     placeholder(_) {
@@ -1226,9 +1236,7 @@ export const makeCompilerSqlite = (transform?: ((_: string) => string) | undefin
         return withoutTransform ? escapeSqlite(value) : escapeSqlite(transform(value))
       } :
       escapeSqlite,
-    onRecordUpdate() {
-      return ["", []]
-    },
+    onRecordUpdate,
     onCustom() {
       return ["", []]
     }

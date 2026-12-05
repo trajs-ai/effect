@@ -409,30 +409,25 @@ export const layer = (
  * `?` placeholders, `RETURNING` and `ON CONFLICT` shapes, and the shared
  * helpers (`sql.onDialect`, `sql.in`) then choose the branch that matches.
  *
+ * The `?` placeholder, identifier escaping and identifier transform come from
+ * `Statement.makeCompilerSqlite`; only `updateValues` differs, so this module
+ * passes a DuckDB-specific hook instead of keeping a second copy of the shared
+ * compiler.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const makeCompiler = (transform?: (_: string) => string): Statement.Compiler =>
-  Statement.makeCompiler({
-    dialect: "sqlite",
-    placeholder() {
-      return "?"
-    },
-    onIdentifier: transform ?
-      function(value, withoutTransform) {
-        return withoutTransform ? escape(value) : escape(transform(value))
-      } :
-      escape,
-    onRecordUpdate(placeholders, alias, columns, values, returning) {
-      return [
-        `(values ${placeholders}) AS ${alias}${columns}${returning ? ` RETURNING ${returning[0]}` : ""}`,
-        returning ? values.flat().concat(returning[1]) : values.flat()
-      ]
-    },
-    onCustom() {
-      return ["", []]
-    }
-  })
+  Statement.makeCompilerSqlite(transform, duckdbOnRecordUpdate)
 
-const escape = Statement.defaultEscape("\"")
+const duckdbOnRecordUpdate: Statement.CompilerOptions["onRecordUpdate"] = (
+  placeholders,
+  alias,
+  columns,
+  values,
+  returning
+) => [
+  `(values ${placeholders}) AS ${alias}${columns}${returning ? ` RETURNING ${returning[0]}` : ""}`,
+  returning ? values.flat().concat(returning[1]) : values.flat()
+]

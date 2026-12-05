@@ -72,6 +72,16 @@ example `sql.insert([{ id: 1 }, { id: 2 }])` becomes
 `("id") VALUES (?), (?)`, and `sql.update({ name: "Ada" })` becomes
 `"name" = ?`.
 
+The compiler is the shared `Statement.makeCompilerSqlite` plus DuckDB's
+`updateValues` renderer: `sql.updateValues(rows, alias)` becomes
+`(values (?,?)) AS "alias"("id","name")`. It reports the `sqlite` dialect name
+on purpose, because DuckDB accepts SQLite's `?` placeholders, `RETURNING` and
+`ON CONFLICT` shapes and the shared helpers (`sql.insert`, `sql.update`,
+`sql.in`, `sql.onDialect`) then pick the branch that matches. As a consequence,
+`sql.onDialect` and `sql.onDialectOrElse` take their `sqlite` branch; a helper
+that emits SQLite-only syntax should be checked against DuckDB before use, and
+`test/unit/Compiler.test.ts` pins the branch selection.
+
 DuckDB infers a placeholder's type from its context, and the driver uses that
 type when a JavaScript value needs one. Primitives (`number`, `boolean`,
 `string`, `bigint`) bind directly; `Date` values bind to `DATE`, `TIMESTAMP`,

@@ -33,6 +33,7 @@ import * as Path from "effect/Path"
 import * as Migrator from "effect/sql/Migrator"
 import * as Client from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
+import { quoteIdentifierSegment as quoteIdentifier, quoteString } from "./internal/DuckdbSql.ts"
 
 /**
  * @since 4.0.0
@@ -46,10 +47,6 @@ export {
    */
   fromFileSystem
 } from "effect/sql/MigratorFileSystem"
-
-const quoteIdentifier = (name: string): string => `"${name.replace(/"/g, "\"\"")}"`
-
-const quoteString = (value: string): string => `'${value.replace(/'/g, "''")}'`
 
 const terminated = (statement: string): string => `${statement.trim().replace(/;+$/, "")};`
 
