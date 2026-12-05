@@ -1034,12 +1034,6 @@ importers:
         specifier: 5.20260925.0-alpha
         version: 5.20260925.0-alpha(@types/node@26.6.11)
 
-  packages/sql/duckdb:
-    devDependencies:
-      effect:
-        specifier: workspace:^
-        version: link:../../effect
-
   packages/sql/libsql:
     dependencies:
       '@libsql/client':

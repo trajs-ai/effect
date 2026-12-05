@@ -224,7 +224,6 @@ export default defineConfig({
       ...project("@effect/vitest", "packages/vitest"),
       ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),
       ...project("@effect/sql-d1", "packages/sql/d1", !isDeno),
-      ...project("@effect/sql-duckdb", "packages/sql/duckdb"),
       ...project("@effect/sql-libsql", "packages/sql/libsql"),
       ...project(
         "@effect/sql-mssql",
