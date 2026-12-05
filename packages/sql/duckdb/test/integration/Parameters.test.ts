@@ -163,6 +163,26 @@ it.effect("does not split on semicolons inside literals or comments", () =>
     })
   ))
 
+it.effect("accepts an E-string literal with an escaped quote and a semicolon", () =>
+  withClient((client) =>
+    Effect.gen(function*() {
+      assertRows(
+        yield* client.unsafe(String.raw`SELECT E'it\'s; fine' AS s`),
+        [{ s: "it's; fine" }]
+      )
+    })
+  ))
+
+it.effect("accepts an E-string literal in a parameterized statement", () =>
+  withClient((client) =>
+    Effect.gen(function*() {
+      assertRows(
+        yield* client.unsafe(String.raw`SELECT E'it\'s; fine' AS s, $1 AS n`, [7]),
+        [{ s: "it's; fine", n: 7 }]
+      )
+    })
+  ))
+
 it.effect("lets DuckDB infer the type of primitive parameters", () =>
   withClient((client) =>
     Effect.gen(function*() {
