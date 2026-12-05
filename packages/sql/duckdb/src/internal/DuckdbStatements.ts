@@ -11,6 +11,10 @@
  * the input, so string literals (`'...'`, `E'...'`, `$$...$$`), comments and
  * quoted identifiers are exactly whatever the engine says they are.
  *
+ * The extracted statements are returned rather than just their count, because
+ * the parameterized path prepares its statement from the same parse instead of
+ * asking the engine to extract it again.
+ *
  * @internal
  * @since 4.0.0
  */
@@ -19,7 +23,7 @@ import type * as Duckdb from "@duckdb/node-api"
 import * as Effect from "effect/Effect"
 
 /**
- * Counts the statements DuckDB's parser sees in `sql`.
+ * Extracts the statements DuckDB's parser sees in `sql`.
  *
  * Returns `undefined` when the engine cannot extract statements, which happens
  * for empty input and for syntax errors. The caller then lets execution report
@@ -28,13 +32,13 @@ import * as Effect from "effect/Effect"
  * @internal
  * @since 4.0.0
  */
-export const countStatements = (
+export const extractStatements = (
   connection: Duckdb.DuckDBConnection,
   sql: string
-): Effect.Effect<number | undefined> =>
+): Effect.Effect<Duckdb.DuckDBExtractedStatements | undefined> =>
   Effect.promise(() =>
     connection.extractStatements(sql).then(
-      (extracted) => extracted.count,
+      (extracted) => extracted,
       () => undefined
     )
   )

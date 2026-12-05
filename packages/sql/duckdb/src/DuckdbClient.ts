@@ -38,7 +38,7 @@ import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
 import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
 import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
-import { countStatements } from "./internal/DuckdbStatements.ts"
+import { extractStatements } from "./internal/DuckdbStatements.ts"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const ATTR_DB_NAMESPACE = "db.namespace"
@@ -499,23 +499,45 @@ const makeConnection = (
       ).pipe(Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))))
 
     /**
-     * Rejects a statement the engine parses as more than one statement.
+     * Executes one statement, preparing it once when parameters are present.
      *
-     * The engine is the authority on statement boundaries, so the count comes
-     * from `extractStatements` rather than a driver-side lexer. When the input
-     * cannot be extracted (empty input or a syntax error) execution proceeds
-     * and reports DuckDB's own error.
+     * The engine is the authority on statement boundaries, so
+     * `extractStatements` decides whether the text is a single statement. A
+     * parameterized statement is then prepared from that same extraction,
+     * instead of extracting and preparing a second time inside
+     * `runAndReadAll` / `stream`. Zero-parameter statements and text the engine
+     * cannot extract (empty input or a syntax error) keep the unprepared path,
+     * which also lets DuckDB report its own error.
      */
-    const rejectMultipleStatements = (sql: string) =>
+    const runSingle = <A>(
+      sql: string,
+      params: ReadonlyArray<unknown>,
+      message: string,
+      operation: string,
+      runPrepared: PreparedRun<A>,
+      runUnprepared: () => Promise<A>
+    ) =>
       Effect.flatMap(
-        countStatements(raw, sql),
-        (count) => count !== undefined && count > 1 ? Effect.fail(multipleStatementsError(sql)) : Effect.void
-      )
+        extractStatements(raw, sql),
+        (extracted) => {
+          if (extracted !== undefined && extracted.count > 1) {
+            return Effect.fail(multipleStatementsError(sql))
+          }
+          const execute = extracted !== undefined && params.length > 0
+            ? () => runPreparedStatement(extracted, params, runPrepared)
+            : runUnprepared
+          return withInterrupt(raw, execute, message, operation)
+        }
+      ).pipe(Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))))
 
     const run = (sql: string, params: ReadonlyArray<unknown>) =>
-      Effect.flatMap(
-        rejectMultipleStatements(sql),
-        () => runStatement(sql, params, "DuckdbClient: Failed to execute statement", "execute")
+      runSingle(
+        sql,
+        params,
+        "DuckdbClient: Failed to execute statement",
+        "execute",
+        (prepared) => prepared.runAndReadAll(),
+        async () => raw.runAndReadAll(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params))
       )
 
     const runUnprepared = (sql: string, params: ReadonlyArray<unknown>) =>
@@ -527,18 +549,16 @@ const makeConnection = (
      * read to the end or closed.
      */
     const openStream = (sql: string, params: ReadonlyArray<unknown>) =>
-      Effect.flatMap(
-        rejectMultipleStatements(sql),
-        () =>
-          withInterrupt(
-            raw,
-            async () => raw.stream(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params)),
-            "DuckdbClient: Failed to execute streaming statement",
-            "stream"
-          ).pipe(
-            Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))),
-            Effect.map((result) => ({ result, streamState: newStreamState() }))
-          )
+      Effect.map(
+        runSingle(
+          sql,
+          params,
+          "DuckdbClient: Failed to execute streaming statement",
+          "stream",
+          (prepared) => prepared.stream(),
+          async () => raw.stream(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params))
+        ),
+        (result) => ({ result, streamState: newStreamState() })
       )
 
     return identity<DuckdbConnection>({
@@ -756,14 +776,58 @@ const withInterrupt = <A>(
     })
   })
 
+type PreparedRun<A> = (prepared: Duckdb.DuckDBPreparedStatement) => Promise<A>
+
+/**
+ * Reads the type DuckDB inferred for one placeholder. A single placeholder
+ * whose type cannot be inferred (`select ? as x`) throws; the caller records
+ * `undefined` and lets {@link encodeValue} decide whether the value can still
+ * be bound by driver inference.
+ */
+const parameterType = (
+  prepared: Duckdb.DuckDBPreparedStatement,
+  index: number
+): Duckdb.DuckDBType | undefined => {
+  try {
+    return prepared.parameterType(index)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Runs a single prepared statement.
+ *
+ * The statement comes from `extractStatements`, so DuckDB parses and plans the
+ * SQL exactly once per execution; the types read from that same prepared
+ * statement encode `Date`, array, struct and `BLOB` parameters, and binding
+ * uses the encoded values directly. `destroySync` runs in `finally` so an
+ * interrupted or failed execution still releases the statement.
+ */
+const runPreparedStatement = async <A>(
+  extracted: Duckdb.DuckDBExtractedStatements,
+  params: ReadonlyArray<unknown>,
+  run: PreparedRun<A>
+): Promise<A> => {
+  const prepared = await extracted.prepare(0)
+  try {
+    const values = params.map((value, index) => encodeValue(value, parameterType(prepared, index + 1)))
+    prepared.bind(values)
+    return await run(prepared)
+  } finally {
+    prepared.destroySync()
+  }
+}
+
 /**
  * Reads the parameter type DuckDB inferred for each placeholder, so a
  * `Date`, array, object or `Uint8Array` can be encoded before binding.
  *
- * `prepare` can fail for a statement the driver rejects at prepare time; in
- * that case the values fall back to driver inference and the actual execution
- * reports the SQL error. A single placeholder whose type cannot be inferred
- * (`select ? as x`) is left `undefined` for the same fallback.
+ * This is the unprepared fallback: it prepares separately, so it is only used
+ * for text the engine cannot extract as a single statement. `prepare` can fail
+ * for a statement the driver rejects at prepare time; in that case the values
+ * fall back to driver inference and the actual execution reports the SQL
+ * error.
  */
 const parameterTypes = async (
   connection: Duckdb.DuckDBConnection,
@@ -779,11 +843,7 @@ const parameterTypes = async (
   try {
     const types: Array<Duckdb.DuckDBType | undefined> = []
     for (let index = 1; index <= count; index++) {
-      try {
-        types.push(prepared.parameterType(index))
-      } catch {
-        types.push(undefined)
-      }
+      types.push(parameterType(prepared, index))
     }
     return types
   } finally {

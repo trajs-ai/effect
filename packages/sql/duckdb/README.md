@@ -243,11 +243,15 @@ export const program = Effect.scoped(
 `prepare` is used per execution when parameters are present, because DuckDB
 needs the placeholder types to encode `Date`, array, struct and `BLOB` values;
 a cache would have to be invalidated on schema changes and would pin statements
-per connection for no measured gain. Observable behavior is identical on both
-paths — same SQL text, bind order, result conversion and error mapping. The one
-difference is intentional: `execute` rejects a multi-statement string, while
-`executeUnprepared` accepts a parameterless script and returns the last
-statement's result.
+per connection for no measured gain. Each execution extracts the SQL once and
+prepares the single statement from that same extraction — the driver does not
+parse or plan the text a second time — and the statement is destroyed when the
+execution ends, including on interruption. Statements without parameters, and
+text the engine cannot extract, take the unprepared path. Observable behavior
+is identical on both paths — same SQL text, bind order, result conversion and
+error mapping. The one difference is intentional: `execute` rejects a
+multi-statement string, while `executeUnprepared` accepts a parameterless
+script and returns the last statement's result.
 
 ## Transactions and concurrency
 

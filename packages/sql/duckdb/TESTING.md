@@ -411,7 +411,8 @@ file PRs to `feat/duckdb` would have no CI at all.
   runner cannot turn it red.
 - **Benchmark**: `pnpm --dir packages/sql/duckdb bench` runs with
   `continue-on-error: true`. It reports Appender, multi-row `INSERT` and
-  `COPY TO` throughput; it is never a merge gate.
+  `COPY TO` throughput, plus the parameterized read path in
+  `benchmark/Read.bench.ts`; it is never a merge gate.
 
 ## TDD playbook
 
