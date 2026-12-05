@@ -1037,7 +1037,7 @@ importers:
   packages/sql/duckdb:
     dependencies:
       '@duckdb/node-api':
-        specifier: ^2.0.1-r.1
+        specifier: 2.0.1-r.1
         version: 2.0.1-r.1
     devDependencies:
       effect:

@@ -60,7 +60,11 @@
     "codegen": "effect-utils codegen",
     "build": "tsc -b tsconfig.json && pnpm babel",
     "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
-    "check": "tsc -b tsconfig.json"
+    "check": "tsc -b tsconfig.json",
+    "test": "vitest run --config vitest.test.config.ts",
+    "test:watch": "vitest --config vitest.test.config.ts",
+    "coverage": "vitest run --config vitest.coverage.config.ts",
+    "bench": "vitest bench --config vitest.bench.config.ts --reporter=verbose"
   },
   "devDependencies": {
     "effect": "workspace:^"
@@ -69,6 +73,6 @@
     "effect": "workspace:^"
   },
   "dependencies": {
-    "@duckdb/node-api": "^2.0.1-r.1"
+    "@duckdb/node-api": "2.0.1-r.1"
   }
 }
