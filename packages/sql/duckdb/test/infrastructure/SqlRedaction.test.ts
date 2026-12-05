@@ -6,7 +6,7 @@
  * This file is committed before `sanitizeSql` masks anything, so the suite
  * fails for a behavioral reason (`'secret'` is still present), not because of a
  * missing module or a syntax error. The implementing commit is the minimal
- * change in `test/utils/Sql.ts`. `TESTING.md` records the two command outputs.
+ * change in `test/utils/Sql.ts`. `docs/TESTING.md` records the two command outputs.
  *
  * @since 4.0.0
  */

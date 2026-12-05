@@ -22,7 +22,7 @@
  * the pool can answer the client's `isTransaction`. DuckDB has no savepoints,
  * so nested transactions join the open one instead of nesting.
  *
- * @internal
+ * @stability unstable
  * @since 4.0.0
  */
 import type * as Duckdb from "@duckdb/node-api"
@@ -42,7 +42,8 @@ import { extractStatements } from "./internal/DuckdbStatements.ts"
 /**
  * A `SqlConnection` that also reports whether a transaction is currently open.
  *
- * @internal
+ * @stability unstable
+ * @category models
  * @since 4.0.0
  */
 export interface DuckdbConnection extends Connection {
@@ -52,7 +53,8 @@ export interface DuckdbConnection extends Connection {
 /**
  * Opens one native connection and adapts it to the `SqlConnection` contract.
  *
- * @internal
+ * @stability unstable
+ * @category constructors
  * @since 4.0.0
  */
 export const makeConnection = (

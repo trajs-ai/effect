@@ -9,7 +9,7 @@
  * (a string as `TIME`, a `Map` as `MAP`, a plain object as `VARIANT`). This
  * module fixes one explicit encoding contract on top of it:
  *
- * - {@link encodeValue} accepts the JavaScript shape documented in `TYPES.md`
+ * - {@link encodeValue} accepts the JavaScript shape documented in `docs/TYPES.md`
  *   and validates it against the target `DuckDBType`, producing a
  *   `DuckDBValue` that the driver can bind.
  * - {@link decodeValue} converts a raw `DuckDBValue` to the same JavaScript
@@ -402,7 +402,7 @@ const unwrapUnion = (
  * **Details**
  *
  * With a type, the value is validated against it and the accepted JavaScript
- * shapes are the ones documented in `TYPES.md`. Without a type, only values the
+ * shapes are the ones documented in `docs/TYPES.md`. Without a type, only values the
  * driver can infer on its own pass through: `null`, `undefined`, booleans,
  * numbers, bigints, strings and already-converted `DuckDB*Value` wrappers.
  * Passing a `Date`, an array, a plain object or a `Uint8Array` without a type

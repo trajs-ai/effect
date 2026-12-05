@@ -224,7 +224,15 @@ export default defineConfig({
       ...project("@effect/vitest", "packages/vitest"),
       ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),
       ...project("@effect/sql-d1", "packages/sql/d1", !isDeno),
-      ...project("@effect/sql-duckdb", "packages/sql/duckdb"),
+      ...project(
+        "@effect/sql-duckdb",
+        "packages/sql/duckdb",
+        true,
+        // DuckDB work is in-process, but the Quack and lakehouse cases may wait
+        // on a real server or an extension download; the package-local config
+        // and .github/workflows/duckdb.yml both use 15s.
+        { test: { testTimeout: 15_000, hookTimeout: 15_000 } }
+      ),
       ...project("@effect/sql-libsql", "packages/sql/libsql"),
       ...project(
         "@effect/sql-mssql",
