@@ -32,6 +32,7 @@ import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
 import { ConnectionError, SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
+import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const ATTR_DB_NAMESPACE = "db.namespace"
@@ -142,6 +143,19 @@ export interface DuckdbClientConfig {
    * statements.
    */
   readonly connectionStrategy?: DuckdbConnectionStrategy | undefined
+  /**
+   * Row representation for query results (default: `"js"`).
+   *
+   * - `"js"`: `getRowObjectsJS`, JavaScript built-ins such as `Date`, `bigint`
+   *   and `Uint8Array` (`DECIMAL` is a `number`).
+   * - `"json"`: `getRowObjectsJson`, JSON-safe strings for values that have no
+   *   lossless JSON form, such as `BIGINT`, `DECIMAL` and timestamps.
+   * - `"raw"`: `getRowObjects`, specialized `DuckDB*Value` wrappers.
+   *
+   * The choice only affects how a result is read; the SQL text, parameter
+   * binding and execution path are identical in all three modes.
+   */
+  readonly resultRepresentation?: DuckdbResultRepresentation | undefined
   readonly spanAttributes?: Record<string, unknown> | undefined
   readonly transformResultNames?: ((str: string) => string) | undefined
   readonly transformQueryNames?: ((str: string) => string) | undefined
