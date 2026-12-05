@@ -8,8 +8,9 @@
 import * as Duckdb from "@duckdb/node-api"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import * as SqlClient from "effect/sql/SqlClient"
 import * as SqlSchema from "effect/sql/SqlSchema"
-import { sqlErrorCauseMessage, withClient } from "../utils/index.ts"
+import { sqlErrorCauseMessage, withClient, withRawConnection } from "../utils/index.ts"
 
 const representations = ["js", "json", "raw"] as const
 
@@ -380,4 +381,26 @@ describe("TypeCodec integration", () => {
       // COUNT(*) (a BIGINT) differs: bigint in js, a string in json, bigint in raw.
       assert.deepStrictEqual(counts, ["5", "5", "5"])
     }))
+
+  it.effect("ignores SqlClient.SafeIntegers and always reads BIGINT as a bigint in js", () =>
+    withClient((client) =>
+      Effect.gen(function*() {
+        const rows = yield* client`select 100::bigint as value`.pipe(
+          Effect.provideService(SqlClient.SafeIntegers, true)
+        )
+        assert.strictEqual((rows[0] as { readonly value: unknown }).value, 100n)
+      })
+    ))
+
+  it.effect("deduplicates repeated column names with the driver's a / a:1 rule", () =>
+    withRawConnection((connection) =>
+      Effect.gen(function*() {
+        const reader = yield* Effect.promise(() => connection.runAndReadAll("select 1 as a, 2 as a, 3 as a, 4 as b"))
+        try {
+          assert.deepStrictEqual(reader.deduplicatedColumnNames(), ["a", "a:1", "a:2", "b"])
+        } finally {
+          reader.closeSync()
+        }
+      })
+    ))
 })

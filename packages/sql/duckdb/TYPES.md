@@ -97,6 +97,11 @@ Notes that the table cannot show:
   `JSON.parse` it; do that in the application (or in a `Schema` transform).
 - The `BLOB` JSON form uses backslash escapes (`\x01`) produced by DuckDB, not
   a base64 or byte-array encoding.
+- `@effect/sql`'s `SqlClient.SafeIntegers` option is ignored. The Neo client
+  always returns `BIGINT` / `HUGEINT` / `UBIGINT` / `UHUGEINT` as `bigint` in
+  `js` and `raw`, and as an exact decimal string in `json`; there is no
+  number-returning mode. `test/integration/TypeCodec.test.ts` pins
+  `select 100::bigint` to `100n` even with `SafeIntegers` provided as `true`.
 
 ## Encoding rules
 
@@ -141,10 +146,14 @@ DuckdbTypeCodec.encodeValue("12345678901234.5678", Duckdb.DECIMAL(18, 4))
 
 ### Where the parameter type comes from
 
-For a statement with parameters, `DuckdbClient` calls `prepare(sql)` and reads
-`parameterType(i)` for every placeholder, then encodes each value against that
-type. This is what makes `Date`, arrays, objects and `Uint8Array` work at all;
-the driver cannot infer them from the SQL.
+For a single statement with parameters, `DuckdbClient` extracts the statement
+with the engine, prepares it once, reads `parameterType(i)` for every
+placeholder, encodes each value against that type, binds and executes the same
+prepared statement. The extraction and the prepare are both part of that one
+parse/plan, so a parameterized query is not prepared twice.
+
+This is what makes `Date`, arrays, objects and `Uint8Array` work at all; the
+driver cannot infer them from the SQL.
 
 - `insert into t (at) values (?)` → `at`'s type decides `DATE` vs `TIMESTAMP`.
 - `where created_at = ?` → the column type decides.
@@ -152,17 +161,19 @@ the driver cannot infer them from the SQL.
   with `MissingType`.
 - `select ?::date as d` → the cast supplies `DATE`; a `Date` binds.
 
-When `prepare` itself fails (for example a statement the driver refuses to
-prepare), values fall back to the untyped rules above and the real SQL error is
-reported by the execution. The current implementation prepares twice per
-parameterized statement (once for the types, once to execute). That is a
-deliberate correctness-first trade-off; a statement cache can remove it later.
+Text the engine cannot extract as one statement (for example a script) keeps
+the unprepared path. That path prepares separately only to read the parameter
+types. When that prepare fails, the engine's own error is what a value that
+needs the missing type reports, so bad SQL such as `SELEC ? AS d` with a `Date`
+parameter is a `SqlSyntaxError`, not a `MissingType` codec error. Values the
+driver can infer ignore the failed prepare and execution reports the engine
+error itself.
 
 ## Duplicate column names
 
 Row objects cannot hold the same key twice. DuckDB's rule, available from
-`DuckDBResultReader.deduplicatedColumnNames()`, is reproduced by
-`DuckdbTypeCodec.deduplicatedColumnNames`:
+`DuckDBResultReader.deduplicatedColumnNames()` and applied by the driver to
+every result, is:
 
 | Input columns | Keys             |
 | ------------- | ---------------- |
@@ -173,7 +184,9 @@ The first occurrence keeps its name; each later one gets `:<n>` starting at 1.
 All three readers apply the same names, so `select 1 as a, 2 as a` yields
 `{ a: 1, "a:1": 2 }` in `js`, `json` and `raw`. A column literally named
 `a:1` can still collide with the generated name; that is DuckDB's own rule and
-the package does not invent a second one.
+the package does not invent a second one. `@effect/sql-duckdb` does not
+re-implement the rule; `test/integration/TypeCodec.test.ts` pins the driver's
+`deduplicatedColumnNames()` output and the row keys all three readers produce.
 
 ## `SqlSchema` / `SqlModel`
 

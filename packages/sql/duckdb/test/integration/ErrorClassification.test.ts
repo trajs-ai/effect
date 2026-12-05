@@ -38,7 +38,7 @@ const expectations = {
   parser: { reason: "SqlSyntaxError", retryable: false },
   binder: { reason: "SqlSyntaxError", retryable: false },
   catalog: { reason: "SqlSyntaxError", retryable: false },
-  unique: { reason: "ConstraintError", retryable: false },
+  unique: { reason: "UniqueViolation", retryable: false },
   notNull: { reason: "ConstraintError", retryable: false },
   conversion: { reason: "UnknownError", retryable: false },
   invalidInput: { reason: "UnknownError", retryable: false },
@@ -63,6 +63,9 @@ describe("real DuckDB categories", () => {
           assertSqlError(error, expectations[key as keyof typeof expectations])
           assert.strictEqual(causeOf(error).category, fault.category)
           assert.include(sqlErrorCauseMessage(error), `${fault.category} Error:`)
+          if (key === "unique") {
+            assert.strictEqual((error.reason as { readonly constraint: string }).constraint, "unknown")
+          }
         })
       ))
   }

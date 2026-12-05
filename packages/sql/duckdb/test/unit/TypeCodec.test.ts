@@ -1,10 +1,10 @@
 /**
- * Pure, database-free tests for the DuckDB type codecs: the encoding table,
- * the decoding table and the duplicate-column-name rule.
+ * Pure, database-free tests for the DuckDB type codecs: the encoding table and
+ * the decoding table.
  *
  * The integration counterpart in `test/integration/TypeCodec.test.ts` proves
  * the same table against a real in-memory DuckDB in all three result
- * representations.
+ * representations, together with the driver's duplicate-column-name rule.
  *
  * @since 4.0.0
  */
@@ -13,7 +13,7 @@ import { DuckdbTypeCodec } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 
-const { DuckdbCodecError, decodeValue, deduplicatedColumnNames, encodeValue, inferValueType } = DuckdbTypeCodec
+const { DuckdbCodecError, decodeValue, encodeValue, inferValueType } = DuckdbTypeCodec
 
 const assertCodecError = (
   evaluate: () => unknown,
@@ -246,13 +246,6 @@ const invalidEncodeCases: ReadonlyArray<InvalidEncodeCase> = [
 ]
 
 describe("DuckdbTypeCodec", () => {
-  it.effect("deduplicates repeated column names with the a / a:1 rule", () =>
-    Effect.sync(() => {
-      assert.deepStrictEqual(deduplicatedColumnNames([]), [])
-      assert.deepStrictEqual(deduplicatedColumnNames(["a", "b"]), ["a", "b"])
-      assert.deepStrictEqual(deduplicatedColumnNames(["a", "a", "a", "b"]), ["a", "a:1", "a:2", "b"])
-    }))
-
   it.effect("infers basic scalar types and declines the rest", () =>
     Effect.sync(() => {
       assert.strictEqual(String(inferValueType(true)), "BOOLEAN")

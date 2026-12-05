@@ -245,6 +245,19 @@ it.effect("binds a Date when an explicit cast supplies its type", () =>
     })
   ))
 
+it.effect("reports the engine's parser error when a typed value cannot be inferred from bad SQL", () =>
+  withClient((client) =>
+    Effect.gen(function*() {
+      const error = yield* client`SELEC ${new Date(0)} AS d`.pipe(Effect.flip)
+      assertSqlError(error, {
+        reason: "SqlSyntaxError",
+        retryable: false,
+        messageIncludes: "Parser"
+      })
+      assert.notInclude(String(error.message), "requires an explicit DuckDB type")
+    })
+  ))
+
 it.effect("fails with a readable error when a value needs a type DuckDB could not infer", () =>
   withClient((client) =>
     Effect.gen(function*() {
