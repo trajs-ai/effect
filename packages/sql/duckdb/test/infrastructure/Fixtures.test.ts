@@ -141,7 +141,7 @@ describe("assertions", () => {
     withFileClient((client, database) =>
       Effect.gen(function*() {
         const error = yield* captureFault(client, faults.catalog, database)
-        assertSqlError(error, { reason: "UnknownError", retryable: false })
+        assertSqlError(error, { reason: "SqlSyntaxError", retryable: false })
         assert.include(sqlErrorCauseMessage(error), "Catalog Error:")
       })
     ))

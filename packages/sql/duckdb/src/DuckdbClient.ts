@@ -29,9 +29,10 @@ import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
 import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
-import { ConnectionError, SqlError, SqlSyntaxError, UnknownError } from "effect/sql/SqlError"
+import { SqlError, SqlSyntaxError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
+import * as DuckdbError from "./DuckdbError.ts"
 import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 import { hasMultipleStatements } from "./internal/DuckdbStatements.ts"
@@ -275,11 +276,12 @@ const makeConnection = (
         try: () => instance.connect(),
         catch: (cause) =>
           new SqlError({
-            reason: new ConnectionError({
-              message: "DuckdbClient: Failed to open a connection",
-              operation: "connect",
-              cause
-            })
+            reason: DuckdbError.classifyError(
+              cause,
+              "DuckdbClient: Failed to open a connection",
+              "connect",
+              "connection"
+            )
           })
       }),
       (connection) => Effect.sync(() => connection.disconnectSync())
@@ -397,11 +399,9 @@ const withInterrupt = <A>(
         resume(
           Effect.fail(
             new SqlError({
-              reason: new UnknownError({
-                message: cause instanceof DuckdbCodecError ? cause.message : message,
-                operation,
-                cause
-              })
+              reason: cause instanceof DuckdbCodecError
+                ? new UnknownError({ message: cause.message, operation, cause })
+                : DuckdbError.classifyError(cause, message, operation)
             })
           )
         )
@@ -521,11 +521,12 @@ export const make = (
         try: () => Duckdb.DuckDBInstance.fromCache(filename, instanceOptions(options)),
         catch: (cause) =>
           new SqlError({
-            reason: new ConnectionError({
-              message: "DuckdbClient: Failed to open the database",
-              operation: "connect",
-              cause
-            })
+            reason: DuckdbError.classifyError(
+              cause,
+              "DuckdbClient: Failed to open the database",
+              "connect",
+              "connection"
+            )
           })
       }),
       (instance) => Effect.sync(() => instance.closeSync())
