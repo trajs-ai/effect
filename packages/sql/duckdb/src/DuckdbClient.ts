@@ -24,6 +24,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { identity } from "effect/Function"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
@@ -342,6 +343,26 @@ const makeConnection = (
     const runUnprepared = (sql: string, params: ReadonlyArray<unknown>) =>
       runStatement(sql, params, "DuckdbClient: Failed to execute unprepared statement", "executeUnprepared")
 
+    /**
+     * Opens a streaming result. Unlike `runAndReadAll`, this returns before any
+     * row has been fetched, so the connection stays busy until the result is
+     * read to the end or closed.
+     */
+    const openStream = (sql: string, params: ReadonlyArray<unknown>) => {
+      if (hasMultipleStatements(sql)) {
+        return Effect.fail(multipleStatementsError(sql))
+      }
+      return withInterrupt(
+        raw,
+        async () => raw.stream(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params)),
+        "DuckdbClient: Failed to execute streaming statement",
+        "stream"
+      ).pipe(
+        Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))),
+        Effect.map((result) => ({ result, streamState: newStreamState() }))
+      )
+    }
+
     return identity<DuckdbConnection>({
       isTransaction: () => state.inTransaction,
       execute(sql, params, transformRows) {
@@ -361,14 +382,155 @@ const makeConnection = (
       },
       executeStream(sql, params, transformRows) {
         return Stream.unwrap(
-          Effect.map(run(sql, params), (reader) =>
-            Stream.fromIterable(
-              readRows(reader, transformRows)
-            ))
+          Effect.acquireRelease(
+            openStream(sql, params),
+            ({ result, streamState }) =>
+              // A finalizer cannot be interrupted: it interrupts the engine,
+              // waits for any in-flight fetch to settle, then destroys the
+              // result. Releasing the connection before that would surface
+              // `Resource In Use Error` on the next statement.
+              Effect.gen(function*() {
+                if (!streamState.done) {
+                  raw.interrupt()
+                }
+                const inflight = streamState.inflight
+                if (inflight !== undefined) {
+                  yield* Effect.promise(() => inflight.then(() => undefined, () => undefined))
+                }
+                result.closeSync()
+              })
+          ).pipe(
+            Effect.map(({ result, streamState }) => readStream(raw, result, streamState, representation, transformRows))
+          )
         )
       }
     })
   })
+
+/**
+ * Converts one `DuckDBDataChunk` to row objects, using the same
+ * representation the materialized paths use.
+ */
+const decodeStreamChunk = (
+  chunk: Duckdb.DuckDBDataChunk,
+  columnNames: ReadonlyArray<string>,
+  representation: DuckdbResultRepresentation
+): ReadonlyArray<object> => {
+  if (representation === "raw") {
+    return chunk.getRowObjects(columnNames) as ReadonlyArray<object>
+  }
+  const values = representation === "json"
+    ? chunk.convertRows(Duckdb.JsonDuckDBValueConverter)
+    : chunk.convertRows(Duckdb.JSDuckDBValueConverter)
+  return values.map((values) => {
+    const row: Record<string, unknown> = {}
+    for (let index = 0; index < columnNames.length; index++) {
+      row[columnNames[index]] = values[index]
+    }
+    return row
+  })
+}
+
+/**
+ * Streams a `DuckDBResult` one native chunk at a time.
+ *
+ * **Details**
+ *
+ * Each `fetchChunk` yields one `DuckDBDataChunk` (2,048 rows for a range scan)
+ * and the rows are converted and handed downstream before the next fetch, so
+ * the driver never holds more than one chunk. The result itself is closed by
+ * `executeStream`'s finalizer, which also interrupts the connection when the
+ * consumer stops early: a streaming result that is left unread blocks its
+ * connection with a `Resource In Use Error`.
+ */
+/**
+ * Mutable bookkeeping for one streaming result: whether the engine has no more
+ * rows, and the fetch that is currently in flight (so the scope finalizer can
+ * wait for it before destroying the result).
+ */
+interface StreamState {
+  done: boolean
+  inflight: Promise<unknown> | undefined
+}
+
+const newStreamState = (): StreamState => ({ done: false, inflight: undefined })
+
+const readStream = (
+  connection: Duckdb.DuckDBConnection,
+  result: Duckdb.DuckDBResult,
+  state: StreamState,
+  representation: DuckdbResultRepresentation,
+  transformRows: (<A extends object>(row: ReadonlyArray<A>) => ReadonlyArray<A>) | undefined
+): Stream.Stream<object, SqlError> => {
+  const columnNames = result.deduplicatedColumnNames()
+  const pull = Effect.callback<ReadonlyArray<object> | undefined, SqlError>((resume) => {
+    if (state.done) {
+      resume(Effect.succeed(undefined))
+      return
+    }
+    let settled = false
+    const fetch = result.fetchChunk()
+    state.inflight = fetch
+    fetch.then(
+      (chunk) => {
+        settled = true
+        state.inflight = undefined
+        if (chunk === null || chunk.rowCount === 0) {
+          state.done = true
+          resume(Effect.succeed(undefined))
+          return
+        }
+        try {
+          resume(Effect.succeed(decodeStreamChunk(chunk, columnNames, representation)))
+        } catch (cause) {
+          resume(
+            Effect.fail(
+              new SqlError({
+                reason: new UnknownError({
+                  message: "DuckdbClient: Failed to convert a streamed chunk",
+                  operation: "stream",
+                  cause
+                })
+              })
+            )
+          )
+        }
+      },
+      (cause) => {
+        settled = true
+        state.inflight = undefined
+        resume(
+          Effect.fail(
+            new SqlError({
+              reason: cause instanceof DuckdbCodecError
+                ? new UnknownError({
+                  message: cause.message,
+                  operation: "stream",
+                  cause
+                })
+                : DuckdbError.classifyError(cause, "DuckdbClient: Failed to read a streamed chunk", "stream")
+            })
+          )
+        )
+      }
+    )
+    return Effect.sync(() => {
+      // A fetch runs on DuckDB's worker threads; stopping the fiber alone does
+      // not stop the query.
+      if (!settled) {
+        connection.interrupt()
+      }
+    })
+  })
+
+  return Stream.paginate<undefined, object, SqlError>(undefined, () =>
+    Effect.map(pull, (rows) => {
+      if (rows === undefined) {
+        return [[], Option.none<undefined>()] as const
+      }
+      return [transformRows ? transformRows(rows) : rows, Option.some(undefined)] as const
+    }))
+}
 
 const multipleStatementsError = (sql: string): SqlError =>
   new SqlError({

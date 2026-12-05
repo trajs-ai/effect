@@ -70,6 +70,48 @@ const recovered = program.pipe(
 )
 ```
 
+## Executing statements
+
+Every execution member of the underlying `Connection` is implemented:
+
+| Effect                             | Returns                                                    |
+| ---------------------------------- | ---------------------------------------------------------- |
+| `sql\`...\``                       | row objects in the configured representation               |
+| `sql\`...\`.values`                | row arrays, positionally matching the select list          |
+| `sql\`...\`.raw`                   | the native `DuckDBResultReader`                            |
+| `sql\`...\`.stream`                | a lazy `Stream` of row objects, one native chunk at a time |
+| `sql.unsafe(...).unprepared`       | row objects from an unprepared statement or script         |
+| `sql.unsafe(...).valuesUnprepared` | row arrays from an unprepared statement                    |
+
+Results use the same `resultRepresentation` (`js`, `json` or `raw`) on every
+path, including the stream. Column names are deduplicated the same way
+DuckDB's own `deduplicatedColumnNames()` does it, for example `a, a:1`.
+
+**Streaming.** The statement's `.stream` accessor does not read the result
+before the first pull. Each pull fetches one `DuckDBDataChunk` — 2,048 rows for
+a range scan — converts those rows, and hands them downstream, so memory stays
+flat while iterating a large result set. Downstream operators apply
+backpressure: rows are only fetched as they are consumed.
+
+A streaming result occupies its connection until it is read to the end or
+destroyed. The driver closes it when the stream ends, when the consumer stops
+early (`Stream.take`, `Stream.runHead`, ...), and when the enclosing scope is
+closed; it calls `connection.interrupt()` first so the engine stops computing
+rows nobody will read. After that the connection is immediately reusable — an
+early stop never surfaces a `Resource In Use Error`, and the interrupt stays
+visible as the `INTERRUPT Error` cause if the statement fails. Interrupting the
+consuming fiber behaves the same way.
+
+**Prepared and unprepared.** The driver does not cache prepared statements.
+`prepare` is used per execution when parameters are present, because DuckDB
+needs the placeholder types to encode `Date`, array, struct and `BLOB` values;
+a cache would have to be invalidated on schema changes and would pin statements
+per connection for no measured gain. Observable behavior is identical on both
+paths — same SQL text, bind order, result conversion and error mapping. The one
+difference is intentional: `execute` rejects a multi-statement string, while
+`executeUnprepared` accepts a parameterless script and returns the last
+statement's result.
+
 ## Links
 
 - [Website](https://effect.website): documentation, guides, and news.
