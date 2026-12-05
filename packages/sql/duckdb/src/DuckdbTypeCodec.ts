@@ -14,7 +14,9 @@
  *   `DuckDBValue` that the driver can bind.
  * - {@link decodeValue} converts a raw `DuckDBValue` to the same JavaScript
  *   shape `getRowObjectsJS` produces.
- * - {@link deduplicatedColumnNames} mirrors DuckDB's `a` / `a:1` rule.
+ *
+ * DuckDB's duplicate-column rule (`a` / `a:1`) is not re-implemented here: the
+ * driver owns it in `DuckDBResultReader.deduplicatedColumnNames()`.
  *
  * Encoding prefers the parameter type the driver infers for a prepared
  * statement. Only values that the driver can infer on its own (booleans,
@@ -333,7 +335,7 @@ const encodeTyped = (value: unknown, type: Duckdb.DuckDBType): Duckdb.DuckDBValu
       if (Number.isNaN(value.getTime())) {
         return invalid(`${name}: received an invalid Date`)
       }
-      return Duckdb.jsToDuckDBValue(value as never, type as never)
+      return Duckdb.jsToDuckDBValue(value, type)
     }
     case Duckdb.DuckDBTypeId.TIME:
       return Duckdb.timeValue(timeMicros(value))
@@ -356,7 +358,7 @@ const encodeTyped = (value: unknown, type: Duckdb.DuckDBType): Duckdb.DuckDBValu
       if (!uuidPattern.test(value)) {
         return invalid(`${name}: ${JSON.stringify(value)} is not a UUID string`)
       }
-      return Duckdb.jsToDuckDBValue(value as never, Duckdb.UUID as never)
+      return Duckdb.jsToDuckDBValue(value, Duckdb.UUID)
     }
     case Duckdb.DuckDBTypeId.VARIANT: {
       if (
@@ -461,27 +463,4 @@ export const inferValueType = (value: unknown): Duckdb.DuckDBType | undefined =>
     default:
       return undefined
   }
-}
-
-/**
- * Deduplicates repeated column names using DuckDB's `a` / `a:1` rule.
- *
- * **Details**
- *
- * The first occurrence keeps its name and each later occurrence gets `:<n>`,
- * with `n` starting at 1. This is the same rule the driver applies in
- * `deduplicatedColumnNames()`, re-exported here so callers can reason about
- * row keys without opening a result.
- *
- * @stability unstable
- * @category constructors
- * @since 4.0.0
- */
-export const deduplicatedColumnNames = (columnNames: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const counts: Record<string, number> = {}
-  return columnNames.map((columnName) => {
-    const count = (counts[columnName] ?? 0) + 1
-    counts[columnName] = count
-    return count > 1 ? `${columnName}:${count - 1}` : columnName
-  })
 }

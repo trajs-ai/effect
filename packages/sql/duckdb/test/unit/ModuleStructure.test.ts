@@ -17,6 +17,7 @@
  *
  * @since 4.0.0
  */
+import { DuckdbTypeCodec } from "@effect/sql-duckdb"
 import * as DuckdbClient from "@effect/sql-duckdb/DuckdbClient"
 import { assert, describe, it } from "@effect/vitest"
 import * as fs from "node:fs/promises"
@@ -92,6 +93,10 @@ describe("DuckdbClient module split", () => {
     ) {
       assert.property(DuckdbClient, name, `DuckdbClient.${name} must stay exported`)
     }
+  })
+
+  it("does not expose the duplicate-column helper the driver already owns", () => {
+    assert.notProperty(DuckdbTypeCodec, "deduplicatedColumnNames")
   })
 
   it("keeps the barrel unchanged", async () => {

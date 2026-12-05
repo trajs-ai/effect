@@ -27,6 +27,7 @@
  * @stability unstable
  * @since 4.0.0
  */
+import * as Data from "effect/Data"
 import {
   AuthenticationError,
   AuthorizationError,
@@ -36,6 +37,7 @@ import {
   SerializationError,
   type SqlErrorReason,
   SqlSyntaxError,
+  UniqueViolation,
   UnknownError
 } from "effect/sql/SqlError"
 
@@ -167,25 +169,25 @@ export const parseMessage = (message: string): DuckdbErrorDetails => {
  * exposed as fields for tests and for callers that branch on the DuckDB
  * category without re-parsing text.
  *
+ * This is a `Data.TaggedError` like `DuckdbCodecError`, so it matches the
+ * Effect error style and can be caught by tag. It is still only ever used as
+ * the `cause` of a `SqlError`; it never enters an effect's error channel on its
+ * own, so the `name` / `message` / stack printing of a cause is unchanged.
+ *
  * @stability unstable
  * @category errors
  * @since 4.0.0
  */
-export class DuckdbError extends Error {
+export class DuckdbError extends Data.TaggedError("DuckdbError")<{
+  readonly message: string
   readonly category: string
   readonly detail: string
   readonly rawMessage: string
   readonly location: DuckdbErrorLocation | undefined
   readonly original: unknown
-
+}> {
   constructor(details: DuckdbErrorDetails, original: unknown) {
-    super(details.rawMessage)
-    this.name = "DuckdbError"
-    this.category = details.category
-    this.detail = details.detail
-    this.rawMessage = details.rawMessage
-    this.location = details.location
-    this.original = original
+    super({ ...details, location: details.location, original, message: details.rawMessage })
   }
 }
 
@@ -212,8 +214,21 @@ const isAuthenticationFailure = (detail: string): boolean =>
     )
 const isReadOnlyViolation = (detail: string): boolean => /read[- ]only/i.test(detail)
 const isLockConflict = (detail: string): boolean => /conflicting lock is held/i.test(detail)
-const isConstraintConflict = (detail: string): boolean => /constraint violation|duplicate key/i.test(detail)
+const isDuplicateKey = (detail: string): boolean => /duplicate key/i.test(detail)
 const isWriteConflict = (detail: string): boolean => /conflict/i.test(detail)
+
+/**
+ * Extracts the violated constraint name from a duplicate-key detail.
+ *
+ * DuckDB 2.0.1 does not name the constraint in the message it raises
+ * (`Duplicate key "id: 1" violates primary key constraint.`), so `"unknown"`
+ * is the normal result; the pattern still picks up a name if a driver version
+ * starts including the quoted identifier.
+ */
+const constraintName = (detail: string): string => {
+  const match = /violates (?:primary key|unique) constraint[^"]*"([^"]+)"/i.exec(detail)
+  return match?.[1]?.trim() || "unknown"
+}
 
 const summarize = (details: DuckdbErrorDetails, maxLength: number): string => {
   const location = details.location === undefined
@@ -234,7 +249,11 @@ const reasonFor = (
     case "Catalog":
       return new SqlSyntaxError(props)
     case "Constraint":
-      return new ConstraintError(props)
+      // A duplicate key is a unique violation; NOT NULL, CHECK and the other
+      // constraint kinds stay a plain ConstraintError.
+      return isDuplicateKey(details.detail)
+        ? new UniqueViolation({ ...props, constraint: constraintName(details.detail) })
+        : new ConstraintError(props)
     case "Permission":
       return new AuthorizationError(props)
     case "Invalid Input":
@@ -245,10 +264,10 @@ const reasonFor = (
       }
       return isReadOnlyViolation(details.detail) ? new AuthorizationError(props) : new UnknownError(props)
     case "TransactionContext":
-      // A duplicate key that only surfaces at COMMIT is still a constraint
-      // failure, not a conflict worth retrying.
-      if (isConstraintConflict(details.detail)) {
-        return new ConstraintError(props)
+      // A duplicate key that only surfaces at COMMIT is still a unique
+      // violation, not a conflict worth retrying.
+      if (isDuplicateKey(details.detail)) {
+        return new UniqueViolation({ ...props, constraint: constraintName(details.detail) })
       }
       return isWriteConflict(details.detail) ? new SerializationError(props) : new UnknownError(props)
     case "IO":

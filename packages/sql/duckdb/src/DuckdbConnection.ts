@@ -445,31 +445,40 @@ const runPreparedStatement = async <A>(
  *
  * This is the unprepared fallback: it prepares separately, so it is only used
  * for text the engine cannot extract as a single statement. `prepare` can fail
- * for a statement the driver rejects at prepare time; in that case the values
- * fall back to driver inference and the actual execution reports the SQL
- * error.
+ * for a statement the driver rejects at prepare time; the failure is returned
+ * so `encodeParameters` can surface it when a value needs the missing
+ * type, while driver-inferred values still reach execution and receive the
+ * engine's error there.
  */
 const parameterTypes = async (
   connection: Duckdb.DuckDBConnection,
   sql: string,
   count: number
-): Promise<ReadonlyArray<Duckdb.DuckDBType | undefined> | undefined> => {
+): Promise<ParameterInference> => {
   let prepared: Duckdb.DuckDBPreparedStatement
   try {
     prepared = await connection.prepare(sql)
-  } catch {
-    return undefined
+  } catch (failure) {
+    return { failure }
   }
   try {
     const types: Array<Duckdb.DuckDBType | undefined> = []
     for (let index = 1; index <= count; index++) {
       types.push(parameterType(prepared, index))
     }
-    return types
+    return { types }
   } finally {
     prepared.destroySync()
   }
 }
+
+/**
+ * Parameter types read from a prepare, or the prepare failure when the engine
+ * rejected the statement.
+ */
+type ParameterInference =
+  | { readonly types: ReadonlyArray<Duckdb.DuckDBType | undefined>; readonly failure?: undefined }
+  | { readonly types?: undefined; readonly failure: unknown }
 
 const encodeParameters = async (
   connection: Duckdb.DuckDBConnection,
@@ -477,8 +486,23 @@ const encodeParameters = async (
   params: ReadonlyArray<unknown>
 ): Promise<Array<Duckdb.DuckDBValue>> => {
   if (params.length === 0) return []
-  const types = await parameterTypes(connection, sql, params.length)
-  return params.map((value, index) => encodeValue(value, types?.[index]))
+  const inference = await parameterTypes(connection, sql, params.length)
+  return params.map((value, index) => {
+    try {
+      return encodeValue(value, inference.types?.[index])
+    } catch (cause) {
+      // The prepare error is the engine's own diagnostic: when the value
+      // needed a type we could not infer, report that error instead of the
+      // codec's MissingType, which would hide the real SQL problem. Values the
+      // driver can infer still fall through so execution reports the error.
+      if (
+        inference.failure !== undefined && cause instanceof DuckdbCodecError && cause.reason === "MissingType"
+      ) {
+        throw inference.failure
+      }
+      throw cause
+    }
+  })
 }
 
 const transactionCommand = (sql: string): "begin" | "end" | undefined => {

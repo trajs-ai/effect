@@ -51,7 +51,7 @@ const cases: ReadonlyArray<ClassifiedCase> = [
   {
     category: "Constraint",
     message: `Constraint Error: Duplicate key "id: 1" violates primary key constraint.`,
-    reason: "ConstraintError",
+    reason: "UniqueViolation",
     retryable: false
   },
   {
@@ -122,7 +122,7 @@ const cases: ReadonlyArray<ClassifiedCase> = [
     category: "TransactionContext",
     message:
       `TransactionContext Error: Failed to commit: PRIMARY KEY or UNIQUE constraint violation: duplicate key "1"`,
-    reason: "ConstraintError",
+    reason: "UniqueViolation",
     retryable: false
   },
   {
@@ -192,6 +192,13 @@ describe("DuckdbError.classifyError", () => {
         assert.strictEqual(reason.isRetryable, testCase.retryable, `${testCase.category} retryability`)
         assert.strictEqual(cause.category, testCase.category, `${testCase.category} category`)
         assert.include(cause.rawMessage, testCase.message, `${testCase.category} raw message`)
+        if (testCase.reason === "UniqueViolation") {
+          assert.strictEqual(
+            (reason as { readonly constraint: string }).constraint,
+            "unknown",
+            `${testCase.category} constraint`
+          )
+        }
       }
     }))
 
@@ -213,6 +220,22 @@ describe("DuckdbError.classifyError", () => {
       const second = causeOf(classify("Catalog Error: second"))
       assert.strictEqual(first.category, "Parser")
       assert.strictEqual(second.category, "Catalog")
+    }))
+})
+
+describe("DuckdbError tagged error", () => {
+  it.effect("keeps the raw message and original cause as a tagged error", () =>
+    Effect.sync(() => {
+      const original = new Error(`Parser Error: syntax error at or near "SELEC"`)
+      const reason = DuckdbError.classifyError(original, "DuckdbClient: Failed to execute statement", "execute")
+      const cause = causeOf(reason)
+      assert.instanceOf(cause, DuckdbError.DuckdbError)
+      assert.strictEqual(cause._tag, "DuckdbError")
+      assert.strictEqual(cause.name, "DuckdbError")
+      assert.strictEqual(cause.message, original.message)
+      assert.strictEqual(cause.rawMessage, original.message)
+      assert.strictEqual(cause.original, original)
+      assert.strictEqual(String(cause), `DuckdbError: ${original.message}`)
     }))
 })
 

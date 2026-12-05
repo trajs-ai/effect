@@ -19,19 +19,27 @@ delegates to the reason type, so callers do not have to branch on strings.
 
 ## Category → reason → retryability
 
+A duplicate key is reported as `UniqueViolation`, with the violated constraint
+identifier in `reason.constraint`. DuckDB 2.0.1 does not include the constraint
+name in the message it raises (`Duplicate key "id: 1" violates primary key
+constraint.`), so `constraint` is `"unknown"`; the classifier uses a name if a
+driver version starts adding a quoted identifier. Every other constraint kind
+(`NOT NULL`, `CHECK`) stays `ConstraintError`.
+
 | DuckDB category                                                             | Reason                | Retryable | Trigger used in the tests                    |
 | --------------------------------------------------------------------------- | --------------------- | --------- | -------------------------------------------- |
 | `Parser Error`                                                              | `SqlSyntaxError`      | no        | `SELEC 1`, `savepoint sp1`                   |
 | `Binder Error`                                                              | `SqlSyntaxError`      | no        | unknown column in `range(1)`                 |
 | `Catalog Error`                                                             | `SqlSyntaxError`      | no        | unknown table / function                     |
-| `Constraint Error`                                                          | `ConstraintError`     | no        | duplicate primary key, `NOT NULL`, `CHECK`   |
+| `Constraint Error` (duplicate key)                                          | `UniqueViolation`     | no        | duplicate primary key                        |
+| `Constraint Error` (`NOT NULL`, `CHECK`)                                    | `ConstraintError`     | no        | `NOT NULL`, `CHECK`                          |
 | `Conversion Error`                                                          | `UnknownError`        | no        | `'abc'::integer`                             |
 | `Invalid Input Error`                                                       | `UnknownError`        | no        | `select error('...')`, missing parameters    |
 | `Invalid Input Error` (read-only write)                                     | `AuthorizationError`  | no        | `INSERT` against a read-only database        |
 | `Invalid Input Error` (authentication)                                      | `AuthenticationError` | no        | wrong Quack token, missing Quack token       |
 | `TransactionContext Error` (aborted, nested `BEGIN`, no active transaction) | `UnknownError`        | no        | error inside `BEGIN`, `BEGIN` inside `BEGIN` |
 | `TransactionContext Error` (write conflict)                                 | `SerializationError`  | yes       | two transactions updating one row            |
-| `TransactionContext Error` (duplicate key at `COMMIT`)                      | `ConstraintError`     | no        | optimistic conflict that violates a key      |
+| `TransactionContext Error` (duplicate key at `COMMIT`)                      | `UniqueViolation`     | no        | optimistic conflict that violates a key      |
 | `INTERRUPT Error`                                                           | `UnknownError`        | no        | `connection.interrupt()` during a query      |
 | `Resource In Use Error`                                                     | `UnknownError`        | no        | undrained stream, attaching one file twice   |
 | `IO Error`                                                                  | `ConnectionError`     | yes       | `COPY` into a missing directory              |
@@ -60,6 +68,19 @@ those categories map to `UnknownError` and keep the engine's message. The
 message is still actionable: an aborted transaction says `Current transaction
 is aborted (please ROLLBACK)`, and an undrained stream says `drain or destroy
 it before starting a new query`.
+
+A category the classifier has never seen also degrades to `UnknownError`
+instead of throwing: the raw message is preserved on the cause and the
+category is kept in `cause.category`. `test/unit/ErrorClassification.test.ts`
+pins that with a synthetic `Frobnicator Error`.
+
+### Upstream limitation
+
+`@duckdb/node-api` 2.0.1 exposes no `errorType`, `code` or `errno`, so
+classification has to parse `Error.message`. Until the driver adds structured
+fields, this package deliberately does not guess at one and keeps the text
+contract above; the upstream tracking proposal lives on the TRAJS-20 issue
+rather than in this package.
 
 If you need to distinguish them, read the category from the cause:
 
