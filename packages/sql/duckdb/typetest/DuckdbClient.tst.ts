@@ -48,4 +48,17 @@ describe("DuckdbClient", () => {
       Effect.Effect<ReadonlyArray<{ id: number }>, SqlError>
     >()
   })
+
+  it("types the attach configuration and its statement builder", () => {
+    const config: DuckdbClient.DuckdbClientConfig = {
+      attach: [{
+        alias: "remote",
+        url: "quack:127.0.0.1:9494",
+        type: "quack",
+        options: { token: "secret", read_only: true }
+      }]
+    }
+    expect(config.attach).type.toBe<ReadonlyArray<DuckdbClient.DuckdbAttachConfig> | undefined>()
+    expect(DuckdbClient.attachStatement).type.toBe<(config: DuckdbClient.DuckdbAttachConfig) => string>()
+  })
 })

@@ -16,15 +16,19 @@
  * - connection, lock-conflict and transaction-conflict failures are retryable
  *   because the reason type is (`ConnectionError`, `LockTimeoutError`,
  *   `SerializationError`);
+ * - authentication failures (`Invalid Input Error: Authentication failed`,
+ *   a missing Quack token) map to `AuthenticationError`;
  * - categories that `SqlErrorReason` has no dedicated reason for (transaction
  *   aborted, out of memory, `Resource In Use`, `INTERRUPT`, `Not Implemented`,
- *   `Internal`, conversion and invalid input) map to `UnknownError`, which is
- *   not retryable, while the cause keeps the original category and message.
+ *   `Internal`, conversion and the remaining invalid-input cases) map to
+ *   `UnknownError`, which is not retryable, while the cause keeps the original
+ *   category and message.
  *
  * @stability unstable
  * @since 4.0.0
  */
 import {
+  AuthenticationError,
   AuthorizationError,
   ConnectionError,
   ConstraintError,
@@ -201,6 +205,11 @@ const messageOf = (cause: unknown): string => {
   return String(cause)
 }
 
+const isAuthenticationFailure = (detail: string): boolean =>
+  /authentication failed|could not find a .*authentication token|invalid (?:user|password|token|credential)|not authorized/i
+    .test(
+      detail
+    )
 const isReadOnlyViolation = (detail: string): boolean => /read[- ]only/i.test(detail)
 const isLockConflict = (detail: string): boolean => /conflicting lock is held/i.test(detail)
 const isConstraintConflict = (detail: string): boolean => /constraint violation|duplicate key/i.test(detail)
@@ -229,8 +238,11 @@ const reasonFor = (
     case "Permission":
       return new AuthorizationError(props)
     case "Invalid Input":
-      // 2.0.1 reports a write on a read-only database as Invalid Input, so the
-      // permission behavior has to be read from the detail.
+      // 2.0.1 reports a failed Quack login and a write on a read-only database
+      // as Invalid Input, so both behaviors have to be read from the detail.
+      if (isAuthenticationFailure(details.detail)) {
+        return new AuthenticationError(props)
+      }
       return isReadOnlyViolation(details.detail) ? new AuthorizationError(props) : new UnknownError(props)
     case "TransactionContext":
       // A duplicate key that only surfaces at COMMIT is still a constraint
