@@ -109,7 +109,8 @@ export interface DuckdbAttachConfig {
  *
  * An invalid configuration throws, because it cannot produce one safe
  * statement; the client validates its `attach` entries before opening the
- * database.
+ * database and reports a bad entry as an `UnknownError` `SqlError` instead of
+ * a defect.
  *
  * @stability unstable
  * @category converting

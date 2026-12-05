@@ -48,7 +48,8 @@ transaction with `TransactionContext Error: cannot start a transaction within a
 transaction`. A nested `withTransaction` therefore cannot open a savepoint or a
 second transaction.
 
-The driver gives a nested call **join semantics**: it runs the body on the
+The driver gives a nested call **join semantics** by passing
+`transactionNesting: "join"` to the core SQL client: it runs the body on the
 transaction already open in the calling fiber, emits no `SAVEPOINT`, and
 commits nothing on its own. The outer call remains the only commit point.
 
@@ -147,8 +148,9 @@ because a transaction and a streaming result both need their connection for
 their whole duration. The trade-off is that a long stream or a long
 transaction also serializes unrelated reads from the same client.
 
-`pooledConnections(n)` opens `n` connections and leases one per statement;
-transactions keep theirs until they end. Use it for read-heavy workloads:
+`pooledConnections(n)` opens up to `n` connections and leases one per
+statement; transactions keep theirs until they end. Use it for read-heavy
+workloads:
 
 ```ts
 const sql = yield * DuckdbClient.make({
@@ -156,6 +158,11 @@ const sql = yield * DuckdbClient.make({
   connectionStrategy: DuckdbClient.pooledConnections(4)
 })
 ```
+
+The pool is the core `Pool` with exclusive checkouts, a 60-second idle
+time-to-live, and a failed-`COMMIT` cleanup that invalidates the connection
+instead of returning it to the pool. It does not provide other health checks.
+The size is validated when the strategy is constructed, before any Effect runs.
 
 It does not make writes parallel. Two transactions that modify the same row are
 resolved optimistically: the second writer fails immediately with

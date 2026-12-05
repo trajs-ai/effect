@@ -165,6 +165,27 @@ it.effect("reports an attach failure before the client becomes usable", () =>
     })
   }))
 
+it.effect("reports an invalid attach configuration on the typed error channel", () =>
+  Effect.gen(function*() {
+    const invalid: ReadonlyArray<DuckdbClient.DuckdbAttachConfig> = [
+      { alias: "", url: "unused.duckdb" },
+      { alias: "db", url: "" },
+      { alias: "db", url: "unused.duckdb", type: "unknown" as DuckdbClient.DuckdbAttachType },
+      { alias: "db", url: "unused.duckdb", options: { "not an option": true } },
+      { alias: "db", url: "unused.duckdb", options: { key: {} as never } }
+    ]
+
+    for (const attach of invalid) {
+      const error = yield* withClient(
+        (client) => Effect.asVoid(client`select 1 as value`),
+        { attach: [attach] }
+      ).pipe(Effect.flip)
+      assert.strictEqual(error._tag, "SqlError")
+      assert.strictEqual(error.reason._tag, "UnknownError")
+      assert.match(error.reason.message, /^DuckdbClient: attach/)
+    }
+  }))
+
 it.effect("reports a duplicate alias instead of silently reusing a catalog", () =>
   Effect.gen(function*() {
     const first = yield* tempDatabase()

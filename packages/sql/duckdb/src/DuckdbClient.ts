@@ -28,7 +28,6 @@ import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import * as Option from "effect/Option"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
@@ -232,12 +231,27 @@ const instanceOptions = (options: DuckdbClientConfig): Record<string, string> =>
  */
 export const make = (
   options: DuckdbClientConfig
-): Effect.Effect<DuckdbClient & Client.SqlClient, SqlError, Scope.Scope | Reactivity.Reactivity> => {
-  const attachments = (options.attach ?? []).map((config) => ({
-    alias: config.alias,
-    statement: attachStatement(config)
-  }))
-  return Effect.gen(function*() {
+): Effect.Effect<DuckdbClient & Client.SqlClient, SqlError, Scope.Scope | Reactivity.Reactivity> =>
+  Effect.gen(function*() {
+    // Validating the attach configuration is part of construction, so a bad
+    // entry fails with a `SqlError` on the effect's error channel instead of
+    // becoming a defect inside the layer. `attachStatement` still throws for
+    // direct callers.
+    const attachments = yield* Effect.forEach(
+      options.attach ?? [],
+      (config) =>
+        Effect.try({
+          try: () => ({ alias: config.alias, statement: attachStatement(config) }),
+          catch: (cause) =>
+            new SqlError({
+              reason: new UnknownError({
+                message: cause instanceof Error ? cause.message : String(cause),
+                operation: "attach",
+                cause
+              })
+            })
+        })
+    )
     const filename = options.filename ?? DEFAULT_FILENAME
     const compiler = makeCompiler(options.transformQueryNames)
     const transformRows = options.transformResultNames
@@ -287,8 +301,15 @@ export const make = (
       driver: "duckdb",
       acquirer: provider.acquirer,
       borrower: provider.borrower,
+      ...(provider.transactionAcquirer === undefined ? {} : { transactionAcquirer: provider.transactionAcquirer }),
+      onCommitFailure: provider.onCommitFailure,
       compiler,
       isTransaction: provider.isTransaction,
+      // DuckDB has no `SAVEPOINT`, so a nested transaction joins the one
+      // already open in this fiber instead: the body runs on the same
+      // connection, commits nothing on its own, and a failure propagates to the
+      // outer level, which rolls the whole transaction back.
+      transactionNesting: "join",
       spanAttributes: Object.entries({
         [ATTR_DB_SYSTEM_NAME]: "duckdb",
         [ATTR_DB_NAMESPACE]: filename,
@@ -297,25 +318,10 @@ export const make = (
       transformRows
     })
 
-    // DuckDB has no `SAVEPOINT`, so a nested transaction cannot be a savepoint.
-    // It joins the transaction already open in this fiber instead: the body
-    // runs on the same connection, commits nothing on its own, and a failure
-    // propagates to the outer level, which rolls the whole transaction back.
-    // Capture the generic implementation before replacing it, so the wrapper
-    // cannot call itself.
-    const runTransaction = client.withTransaction
-    const withTransaction: Client.Base["withTransaction"] = (effect) =>
-      Effect.withFiber((fiber) =>
-        Option.isSome(Context.getOption(fiber.context, client.transactionService))
-          ? effect
-          : runTransaction(effect)
-      )
-
     return Object.assign(client, {
       [TypeId]: TypeId as TypeId,
       config: options,
       instance,
-      withTransaction,
       insertQuery: <A extends object = Record<string, unknown>>(insertOptions: DuckdbInsertOptions) =>
         Effect.try({
           try: () => compileInsert(insertOptions),
@@ -332,7 +338,6 @@ export const make = (
         )
     })
   })
-}
 
 const attachFailure = (alias: string, error: SqlError): SqlError => {
   const cause = (error.reason as { readonly cause?: unknown }).cause
