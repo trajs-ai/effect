@@ -139,6 +139,126 @@ See [TRANSACTIONS.md](./TRANSACTIONS.md) for the full contract, the concurrency
 model, long-transaction and WAL notes, and the differences from PostgreSQL and
 ClickHouse.
 
+## Batch writes
+
+There are four ways to get rows into DuckDB, and they are not
+interchangeable. Pick by batch size and source:
+
+| Method              | API                                          | Use when                                                      |
+| ------------------- | -------------------------------------------- | ------------------------------------------------------------- |
+| `INSERT ... VALUES` | `sql.insert(...)`, `client.insertQuery(...)` | Hundreds to a few thousand rows, or you need row-level SQL    |
+| Prepared `INSERT`   | `sql.insert(...)` in a transaction or loop   | Repeated small writes on one connection; moderate batches     |
+| Appender            | `DuckdbAppender.fromInstance(...)`           | Tens of thousands of rows and up: the fastest in-process path |
+| `COPY ... FROM`     | `DuckdbCopy.copyFrom(client, ...)`           | Loading CSV, Parquet or JSON files, including globs           |
+
+`client.insertQuery` builds one multi-row statement and supports the DuckDB
+bulk-insert shapes:
+
+```ts
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+
+const program = Effect.gen(function*() {
+  const sql = yield* DuckdbClient.make({ filename: ":memory:" })
+  yield* sql`create table people (id integer primary key, name varchar, score double)`
+
+  // multi-row VALUES
+  yield* sql.insertQuery({
+    table: "people",
+    values: [{ id: 1, name: "Ada", score: 9.5 }, { id: 2, name: "Bob", score: 7.25 }]
+  })
+
+  // INSERT ... BY NAME: matches columns by name, fills omitted columns with NULL
+  yield* sql.insertQuery({
+    table: "people",
+    byName: true,
+    values: [{ name: "Grace", id: 3 }]
+  })
+
+  // INSERT OR IGNORE / INSERT OR REPLACE
+  yield* sql.insertQuery({ table: "people", values: [{ id: 1, name: "ignored" }], or: "ignore" })
+  yield* sql.insertQuery({ table: "people", values: [{ id: 1, name: "Grace" }], or: "replace" })
+
+  // ON CONFLICT DO NOTHING / DO UPDATE
+  yield* sql.insertQuery({
+    table: "people",
+    values: [{ id: 1, name: "Ada" }],
+    onConflict: { action: "update", columns: ["id"], set: { name: "Ada Lovelace" } }
+  })
+  yield* sql.insertQuery({
+    table: "people",
+    values: [{ id: 1, name: "Ada" }],
+    onConflict: { action: "nothing", columns: ["id"] }
+  })
+})
+```
+
+`DuckdbInsert.insertQuery(options)` returns the compiled `{ sql, params }` when
+you need to embed the statement or inspect it. Every value is a bind
+parameter, so `DATE`, `TIMESTAMP`, `DECIMAL`, `UUID`, `LIST` and `STRUCT` use
+the same encoding contract as the rest of the package (see
+[TYPES.md](./TYPES.md)).
+
+### Appender
+
+The Appender buffers rows and commits them on `flush`; it is the fastest path
+and the benchmark in `benchmark/Throughput.bench.ts` measures it against a
+prepared `INSERT` per row at 100,000 rows. The wrapper is scoped, so the
+appender and its dedicated connection close even when the effect fails:
+
+```ts
+import { DuckdbAppender } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+
+const appendPeople = Effect.gen(function*() {
+  const sql = yield* DuckdbClient.make({ filename: ":memory:" })
+  yield* sql`create table people (id integer, name varchar)`
+  const appender = yield* DuckdbAppender.fromInstance(sql.instance, "people")
+  yield* appender.append([1, "Ada"])
+  yield* appender.append([2, "Bob"])
+  const flushed = yield* appender.flush
+  return flushed
+})
+```
+
+Rows are positional. `undefined` appends the column default, `null` appends
+`NULL`, and each cell is validated against the column type before it reaches
+the buffer. The Appender has two constraints worth planning for:
+
+- **An unread streaming result blocks appends on the same connection.**
+  The wrapper fails with `DuckdbAppenderError` reason `"OpenResult"` and tells
+  you to drain or close the result. `DuckdbAppender.fromInstance` uses its own
+  connection, so it is not affected by the SQL client's pool.
+- **A failed flush discards the rows buffered since the last successful
+  flush.** The error carries `pendingRows` and `rowsLost: true`, so the loss is
+  reported, never silent. Rows already flushed stay committed.
+
+`makeAppender(connection, table)` wraps a connection you own;
+`withAppender(connection, table, f)` is the callback form. `appendAll(rows)`
+appends a batch and returns how many rows it accepted.
+
+### COPY
+
+`DuckdbCopy.copyFrom` treats the source path as a **bind parameter**, so a path
+coming from user input cannot change the statement. Format keywords and option
+keys are validated, and string option values are escaped as SQL literals:
+
+```ts
+import { DuckdbCopy } from "@effect/sql-duckdb"
+
+yield* DuckdbCopy.copyFrom(sql, {
+  table: "people",
+  from: "/data/people.csv",
+  format: "csv",
+  header: true,
+  options: { delim: ";" }
+})
+```
+
+Omit `format` to let DuckDB infer it from the extension. `COPY TO` is not
+wrapped: use `sql.unsafe("copy (select ...) to ? (format parquet)", [path])`,
+which also binds the destination path.
+
 ## Links
 
 - [Website](https://effect.website): documentation, guides, and news.

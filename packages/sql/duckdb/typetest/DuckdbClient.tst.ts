@@ -41,4 +41,11 @@ describe("DuckdbClient", () => {
       >
     >()
   })
+
+  it("types insertQuery results from the generic row parameter", () => {
+    const client = {} as DuckdbClient.DuckdbClient
+    expect(client.insertQuery<{ id: number }>({ table: "t", values: [{ id: 1 }] })).type.toBe<
+      Effect.Effect<ReadonlyArray<{ id: number }>, SqlError>
+    >()
+  })
 })
