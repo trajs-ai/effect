@@ -42,7 +42,9 @@
     "dist/**/*.d.ts.map",
     "AGENTS.md",
     "CLAUDE.md",
-    "ai-docs/**/*"
+    "ai-docs/**/*",
+    "CAPABILITIES.md",
+    "examples/**/*.ts"
   ],
   "publishConfig": {
     "access": "public",

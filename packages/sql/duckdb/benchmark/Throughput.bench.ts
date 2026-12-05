@@ -13,6 +13,11 @@
  * because one statement with 100,000 tuples exceeds DuckDB's parser limits in
  * practice and is not a realistic shape.
  *
+ * The Appender-versus-prepared-`INSERT` ratio is judged from these two reported
+ * numbers; the correctness suite no longer asserts a timing bound, because a
+ * loaded runner or coverage instrumentation changes the ratio without changing
+ * the driver.
+ *
  * Run with `pnpm bench:duckdb` from the repository root.
  *
  * @since 4.0.0
