@@ -25,9 +25,9 @@
  *
  * @since 4.0.0
  */
-import type { DuckdbClient } from "@effect/sql-duckdb"
+import type { DuckdbClient, DuckdbError } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
-import { Effect, Option } from "effect"
+import { Effect, Fiber, Option, Schedule } from "effect"
 import {
   assertRows,
   assertSqlError,
@@ -37,6 +37,7 @@ import {
   rawExec,
   rawInstance,
   rawQuery,
+  sqlErrorCauseMessage,
   withClient
 } from "../utils/index.ts"
 import type { QuackServer } from "../utils/index.ts"
@@ -273,4 +274,56 @@ it.effect("CONNECT switches the current catalog only on the connection that ran 
 
     yield* rawExec(first, "disconnect")
     yield* rawQuery(first, "select * from remote_t").pipe(Effect.flip)
+  }))
+
+it.live("cancels a running remote query through quack_cancel on a second connection", () =>
+  Effect.gen(function*() {
+    const server = yield* quackServer({
+      setup: ["create table big as select i from range(1000000) t(i)"]
+    })
+    const instance = yield* rawInstance()
+    const queryConnection = yield* rawConnectionOn(instance)
+    const controlConnection = yield* rawConnectionOn(instance)
+    yield* ensureQuack(queryConnection)
+    yield* ensureQuack(controlConnection)
+    yield* rawExec(queryConnection, `attach '${server.uri}' as remote (type quack, token '${server.token}')`)
+
+    // The two connections belong to one instance, so the attachment made by the
+    // first is visible to the second; only the connection that runs the query
+    // is busy. `connection.interrupt()` would not reach the server, but a
+    // second connection can issue the Quack RPC cancellation.
+    // `quack_connection_id(alias)` reports the server-side session this
+    // attachment uses, without querying the server while it is busy.
+    const [session] = yield* rawQuery(queryConnection, "select quack_connection_id('remote') as id")
+    const connectionId = String(session.id)
+
+    const running = yield* Effect.forkChild(
+      rawQuery(
+        queryConnection,
+        "select count(*) as n from remote.main.big a, remote.main.big b where a.i % 19 = b.i % 19"
+      )
+    )
+    yield* Effect.sleep("300 millis")
+    assert.isUndefined(running.pollUnsafe(), "the remote query must still be running")
+
+    assert.deepStrictEqual(
+      yield* rawQuery(controlConnection, `select * from quack_cancel('remote', '${connectionId}')`),
+      [{ connection_id: connectionId, cancelled: true }],
+      "quack_cancel reports the cancelled server-side connection"
+    )
+
+    const error = yield* Fiber.join(running).pipe(Effect.flip)
+    assertSqlError(error, { reason: "UnknownError", retryable: false })
+    assert.strictEqual((error.reason.cause as DuckdbError.DuckdbError).category, "INTERRUPT")
+    assert.include(sqlErrorCauseMessage(error), "query was cancelled")
+
+    // Cancellation can leave the remote transaction aborted; ROLLBACK is the
+    // documented recovery and the querying connection keeps working locally.
+    // The abort can land slightly after the INTERRUPT, so roll back and retry.
+    assert.deepStrictEqual(yield* rawQuery(queryConnection, "select 1 as value"), [{ value: 1 }])
+    const recovered = rawQuery(queryConnection, "select count(*) as count from remote.main.big").pipe(
+      Effect.tapError(() => rawExec(queryConnection, "rollback").pipe(Effect.ignore)),
+      Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 20 })
+    )
+    assert.deepStrictEqual(yield* recovered, [{ count: 1000000n }], "the connection recovers after ROLLBACK")
   }))

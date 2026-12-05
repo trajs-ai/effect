@@ -306,6 +306,7 @@ not worth the maintenance cost today.
 | `rawConnection(filename?)`                    | `@duckdb/node-api` connection for appenders/readers/interrupt |
 | `withRawConnection(f)`                        | callback form of `rawConnection`                              |
 | `quackServer(options?)`                       | real Quack server in-process, stopped at scope end            |
+| `quackServer({ tls })`                        | HTTPS server; generates keys and reports the fingerprint      |
 | `ensureQuack(connection)`                     | installs/loads the extension, fails loudly without network    |
 | `rawInstance()` / `rawConnectionOn(instance)` | two connections on one instance, for `CONNECT` scoping        |
 
@@ -331,7 +332,8 @@ driver cannot drift.
 
 ## Fault matrix
 
-`test/integration/Remote.test.ts` starts a real Quack server through
+`test/integration/Remote.test.ts` and `test/integration/RemoteTls.test.ts`
+start a real Quack server through
 `test/utils/Quack.ts`; the extension is downloaded once on first use, which is
 the only network dependency in the suite. The remaining rows below are faults.
 
@@ -392,6 +394,10 @@ file PRs to `feat/duckdb` would have no CI at all.
   (x64), because the bindings are native and can fail per platform.
 - **No external services**, no system DuckDB; dependencies are installed and
   cached by the shared `./.github/actions/setup` action, which also pins Node.
+  `test/integration/ExternalDatabases.test.ts` skips unless
+  `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL` are set (see
+  `test/fixtures/external/docker-compose.yml`), so the gate never needs a
+  container runtime.
 - **Timeout**: 15 minutes per job. Package tests set `testTimeout: 15_000` and
   `retry: 0`; a hang is a defect, not a flaky test.
 - **Coverage**: `pnpm --dir packages/sql/duckdb coverage`, uploaded as an
@@ -514,9 +520,9 @@ All three pass with the current implementation and are type-checked by
 
 ## Known gaps
 
-- No optional integration suite against a real external service. DuckDB is
-  embedded, so this is not needed; TPC-H at `sf = 0.01` remains the optional
-  large-data path for benchmarks.
+- PostgreSQL and MySQL are opt-in: the tests run only with
+  `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL`. Everything else is embedded; TPC-H
+  at `sf = 0.01` remains the optional large-data path for benchmarks.
 - No automatic retry: deliberate. If a test is flaky, fix the race instead of
   adding retries.
 - `test/utils/Faults.ts` does not cover Out of Memory, Not Implemented or
