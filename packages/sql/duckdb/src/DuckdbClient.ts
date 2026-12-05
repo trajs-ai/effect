@@ -34,6 +34,8 @@ import { SqlError, SqlSyntaxError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import * as Stream from "effect/Stream"
 import * as DuckdbError from "./DuckdbError.ts"
+import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
+import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
 import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 import { hasMultipleStatements } from "./internal/DuckdbStatements.ts"
@@ -79,6 +81,14 @@ export interface DuckdbClient extends Client.Base {
    * tracing and interruption handling. It is closed with the client's scope.
    */
   readonly instance: Duckdb.DuckDBInstance
+  /**
+   * Compiles and executes one multi-row `INSERT` through this client, returning
+   * the `RETURNING` rows (an empty array without a `RETURNING` projection).
+   * See `DuckdbInsert.insertQuery` for the accepted options.
+   */
+  readonly insertQuery: <A extends object = Record<string, unknown>>(
+    options: DuckdbInsertOptions
+  ) => Effect.Effect<ReadonlyArray<A>, SqlError>
 }
 
 /**
@@ -738,7 +748,21 @@ export const make = (
       [TypeId]: TypeId as TypeId,
       config: options,
       instance,
-      withTransaction
+      withTransaction,
+      insertQuery: <A extends object = Record<string, unknown>>(insertOptions: DuckdbInsertOptions) =>
+        Effect.try({
+          try: () => compileInsert(insertOptions),
+          catch: (cause) =>
+            new SqlError({
+              reason: new UnknownError({
+                message: cause instanceof Error ? cause.message : String(cause),
+                operation: "insert",
+                cause
+              })
+            })
+        }).pipe(
+          Effect.flatMap((query) => client.unsafe<A>(query.sql, query.params))
+        )
     })
   })
 
