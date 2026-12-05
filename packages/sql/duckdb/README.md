@@ -112,6 +112,33 @@ difference is intentional: `execute` rejects a multi-statement string, while
 `executeUnprepared` accepts a parameterless script and returns the last
 statement's result.
 
+## Transactions and concurrency
+
+`SqlClient.withTransaction` maps to `BEGIN` / `COMMIT` / `ROLLBACK` over
+DuckDB's snapshot isolation. A nested `withTransaction` joins the transaction
+already open in that fiber: DuckDB has no `SAVEPOINT`, so the inner call neither
+starts a savepoint nor commits on its own, and the outermost call is the only
+commit point.
+
+DuckDB aborts an explicit transaction on any error by default
+(`ALL_ERRORS_INVALIDATE_TRANSACTION`), so catching a failure inside the body
+does not make the transaction usable again; `withTransaction` rolls back on the
+failure path. Pass
+`options: { default_transaction_invalidation_policy: "SYNTACTIC_ERRORS_DO_NOT_INVALIDATE" }`
+to keep parser, binder and catalog errors non-invalidating.
+
+Writes on one database file are serialized across connections and processes.
+The default connection strategy is `serializedConnections`, which serializes
+statements, streams and transactions per client; `pooledConnections(n)` allows
+parallel reads. A conflicting writer fails immediately with a retryable
+`SerializationError`, and the whole transaction must be retried. Open a
+read-only database with `readOnly: true`; writes then fail with an
+`AuthorizationError`.
+
+See [TRANSACTIONS.md](./TRANSACTIONS.md) for the full contract, the concurrency
+model, long-transaction and WAL notes, and the differences from PostgreSQL and
+ClickHouse.
+
 ## Links
 
 - [Website](https://effect.website): documentation, guides, and news.

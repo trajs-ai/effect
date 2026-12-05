@@ -189,7 +189,7 @@ it.effect("exposes value arrays, native results and the unprepared path", () =>
       assert.deepStrictEqual(yield* client.unsafe("select 2 as a, 'y' as b").valuesUnprepared, [[2, "y"]])
       assertRows(yield* client.unsafe("select 3 as a").unprepared, [{ a: 3 }])
 
-      const raw = yield* client`select 4 as a`.raw as Duckdb.DuckDBResultReader
+      const raw = (yield* client`select 4 as a`.raw) as Duckdb.DuckDBResultReader
       assert.deepStrictEqual(raw.getRowObjectsJS(), [{ a: 4 }])
       raw.closeSync()
 
