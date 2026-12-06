@@ -1,29 +1,10 @@
-/**
- * The `DuckdbAppender` implementation handed to `client.withAppender`.
- *
- * **Details**
- *
- * Wraps one native `@duckdb/node-api` appender, encodes every row against the
- * table's column types before touching the driver buffer, and reports buffered
- * rows and lost rows on failure. A row that cannot be encoded leaves the rows
- * already buffered intact; a failure inside the driver discards the buffer and
- * says how many rows were lost.
- *
- * @internal
- * @since 4.0.0
- */
 import type * as Duckdb from "@duckdb/node-api"
 import * as Effect from "effect/Effect"
 import { type DuckdbAppender, DuckdbAppenderError } from "../DuckdbAppender.ts"
 import { encodeValue } from "../DuckdbTypeCodec.ts"
 import { errorMessage, isOpenResult, mapAppendFailure } from "./appenderFailure.ts"
 
-/**
- * Creates the wrapper around a native appender.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export class WrappedAppender implements DuckdbAppender {
   readonly raw: Duckdb.DuckDBAppender
   readonly table: string

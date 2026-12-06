@@ -1,22 +1,3 @@
-/**
- * Connection and span handling for `client.withAppender`.
- *
- * **Details**
- *
- * `withClientAppender` is the implementation behind `client.withAppender`: it
- * leases a connection from the client's strategy (or reuses the transaction's
- * own connection), creates the wrapped appender through
- * {@link makeAppender}, and records a `duckdb.appender` span. The wrapper
- * itself lives in `wrappedAppender.ts`.
- *
- * Creating an appender on a connection the client did not lease would bypass
- * the strategy, the span and the transaction, so no raw-connection entry point
- * is exposed: the only supported way to append rows is
- * `client.withAppender(table, f)`.
- *
- * @internal
- * @since 4.0.0
- */
 import type * as Duckdb from "@duckdb/node-api"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -29,13 +10,7 @@ import { createAppenderError } from "./appenderFailure.ts"
 import type { DuckdbConnection } from "./connection.ts"
 import { WrappedAppender } from "./wrappedAppender.ts"
 
-/**
- * Creates an appender on a raw driver connection; it is closed when the scope
- * ends.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const makeAppender = (
   connection: Duckdb.DuckDBConnection,
   table: string
@@ -48,22 +23,7 @@ export const makeAppender = (
     (appender) => appender.release
   )
 
-/**
- * Runs `f` with an appender on the connection the client would use for a
- * statement, creating a `duckdb.appender` span and closing the appender at the
- * end of the scope.
- *
- * **Details**
- *
- * This is the implementation behind `client.withAppender`. Inside a
- * transaction it uses the transaction's own connection, so appended rows are
- * rolled back with it; otherwise it leases one from `acquirer` and returns it
- * when the scope closes. The acquisition happens inside the scope this
- * function owns.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const withClientAppender = <A, E, R>(options: {
   readonly client: Pick<Client.Base, "transactionService">
   readonly acquirer: Acquirer

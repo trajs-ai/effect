@@ -1,17 +1,3 @@
-/**
- * `ATTACH` statement construction for the databases a client mounts at startup.
- *
- * **Details**
- *
- * One {@link DuckdbAttachConfig} becomes exactly one statement, so the client
- * can execute the attachments in order before its first user statement. The
- * alias and URL are quoted through {@link quoteIdentifierSegment} / {@link quoteString},
- * so neither can add SQL tokens; the rest of the validation rejects a
- * configuration that cannot produce one safe statement.
- *
- * @internal
- * @since 4.0.0
- */
 import { quoteIdentifierSegment, quoteString } from "./sql.ts"
 
 const ATTACH_TYPES: ReadonlySet<string> = new Set([
@@ -26,13 +12,7 @@ const ATTACH_TYPES: ReadonlySet<string> = new Set([
 
 const ATTACH_OPTION_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/**
- * Data-source types DuckDB can attach.
- *
- * @stability unstable
- * @category models
- * @since 4.0.0
- */
+/** @internal */
 export type DuckdbAttachType =
   | "duckdb"
   | "sqlite"
@@ -42,80 +22,21 @@ export type DuckdbAttachType =
   | "delta"
   | "quack"
 
-/**
- * One database attached to the client's instance at startup.
- *
- * **Details**
- *
- * `url` is whatever DuckDB's `ATTACH` accepts for the chosen `type`: a file
- * path for `duckdb` and `sqlite`, a Quack RPC URI such as
- * `quack:host:port` for `quack`, or a connection string for `postgres`,
- * `mysql`, `iceberg` and `delta`. `options` become `ATTACH` options, for
- * example `{ read_only: true }` or `{ token: "..." }` for Quack.
- *
- * `ATTACH` is a catalog-level operation, so the attached databases are visible
- * on every connection the client leases, including pooled strategies.
- *
- * @stability unstable
- * @category models
- * @since 4.0.0
- */
+// Public surface: referenced by `DuckdbClientConfig.attach`, so it cannot be
+// stripped from the published types.
+/** One database attached to the client's instance at startup. */
 export interface DuckdbAttachConfig {
-  /**
-   * Catalog name used in `catalog.schema.table` references.
-   */
+  /** Catalog name used in `catalog.schema.table` references. */
   readonly alias: string
-  /**
-   * File path or connection string passed to `ATTACH` as a string literal.
-   */
+  /** File path or connection string passed to `ATTACH` as a string literal. */
   readonly url: string
-  /**
-   * Data-source type. DuckDB can infer it from some URLs, but an explicit type
-   * is required for a remote scheme such as `quack:` and prevents a file
-   * extension from choosing the wrong scanner.
-   */
+  /** Data-source type, required for a remote scheme such as `quack:`. */
   readonly type?: DuckdbAttachType | undefined
-  /**
-   * `ATTACH` options. Booleans become bare options (`READ_ONLY`), strings become
-   * quoted literals (`TOKEN 'secret'`) and numbers are emitted as-is.
-   */
+  /** `ATTACH` options: booleans become bare options, strings quoted literals. */
   readonly options?: Readonly<Record<string, string | number | boolean>> | undefined
 }
 
-/**
- * Turns one attachment configuration into the `ATTACH` statement the client
- * executes at startup.
- *
- * **Details**
- *
- * The alias is quoted as an identifier and the URL as a string literal, with
- * embedded quotes doubled, so neither can add SQL tokens. `type` becomes
- * `type <name>` — DuckDB otherwise infers the scanner from the URL, which fails
- * for a remote `quack:` URI. Option names are validated and lower-cased;
- * booleans become bare options (`read_only`), strings are quoted and numbers are
- * emitted as-is.
- *
- * **Example** (Attaching a Quack server)
- *
- * ```ts
- * attachStatement({
- *   alias: "remote",
- *   url: "quack:127.0.0.1:9494",
- *   type: "quack",
- *   options: { token: "secret" }
- * })
- * // attach 'quack:127.0.0.1:9494' as "remote" (type quack, token 'secret')
- * ```
- *
- * An invalid configuration throws, because it cannot produce one safe
- * statement; the client validates its `attach` entries before opening the
- * database and reports a bad entry as an `UnknownError` `SqlError` instead of
- * a defect.
- *
- * @stability unstable
- * @category converting
- * @since 4.0.0
- */
+/** @internal */
 export const attachStatement = (config: DuckdbAttachConfig): string => {
   if (config.alias.trim().length === 0) {
     throw new Error("DuckdbClient: attach alias must be a non-empty identifier")

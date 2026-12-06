@@ -1,35 +1,11 @@
-/**
- * Failure mapping for the DuckDB Appender wrapper.
- *
- * **Details**
- *
- * Every appender failure carries the table, the number of rows buffered when it
- * happened and whether they were discarded. The unread-streaming-result case is
- * separate from a generic append failure because the caller can act on it:
- * drain the result first. Kept apart from the wrapper so both creation and
- * buffered writes share one message shape.
- *
- * @internal
- * @since 4.0.0
- */
 import { DuckdbAppenderError } from "../DuckdbAppender.ts"
 
 const OPEN_RESULT = /connection has an open result/i
 
-/**
- * Reads a message out of an unknown rejection.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const errorMessage = (cause: unknown): string => cause instanceof Error ? cause.message : String(cause)
 
-/**
- * Maps a failure to create an appender on `table`.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const createAppenderError = (table: string, cause: unknown): DuckdbAppenderError =>
   new DuckdbAppenderError({
     message: `DuckdbClient: failed to create an appender for "${table}": ${errorMessage(cause)}`,
@@ -40,12 +16,7 @@ export const createAppenderError = (table: string, cause: unknown): DuckdbAppend
     cause
   })
 
-/**
- * Maps a failure while buffering or flushing rows.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const mapAppendFailure = (
   table: string,
   pendingRows: number,
@@ -73,10 +44,5 @@ export const mapAppendFailure = (
   })
 }
 
-/**
- * Whether a failure is the unread streaming result case.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const isOpenResult = (cause: unknown): boolean => OPEN_RESULT.test(errorMessage(cause))

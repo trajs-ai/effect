@@ -1,33 +1,9 @@
-/**
- * Compiler for the bulk `INSERT` helper.
- *
- * **Details**
- *
- * Validates `DuckdbInsert.insertQuery` options and renders the statement as
- * `Statement` segments, so identifiers go through the client compiler and every
- * value is a bound parameter. The public module owns the option types and the
- * documented signature; this module owns the checks and the SQL text.
- *
- * @internal
- * @since 4.0.0
- */
 import * as Data from "effect/Data"
 import * as Statement from "effect/sql/Statement"
 import type { DuckdbInsertOptions, DuckdbInsertStatement } from "../DuckdbInsert.ts"
 
-/**
- * Failure raised while compiling an `INSERT` helper.
- *
- * **Details**
- *
- * `DuckdbInsert.insertQuery` throws it before any SQL reaches the engine;
- * `DuckdbClient.insertQuery` wraps the same failure in a `SqlError` on the
- * effect's error channel.
- *
- * @stability unstable
- * @category errors
- * @since 4.0.0
- */
+// Public surface: re-exported by `DuckdbInsert`, so it cannot be stripped.
+/** Failure raised while compiling an `INSERT` helper. */
 export class DuckdbInsertError extends Data.TaggedError("DuckdbInsertError")<{
   readonly message: string
   readonly reason:
@@ -189,12 +165,7 @@ const renderInsert = (
   return segments
 }
 
-/**
- * Validates `options` and compiles the statement through `compiler`.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const insertQuerySql = (
   options: DuckdbInsertOptions,
   compiler: Statement.Compiler

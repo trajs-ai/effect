@@ -1,41 +1,12 @@
-/**
- * The parameter bridge between Effect's binds and `@duckdb/node-api`.
- *
- * **Details**
- *
- * DuckDB infers a type for each `?` placeholder when it prepares a statement,
- * and `encodeValue` needs that type to encode a `Date`, an array, a plain
- * object or a `Uint8Array`. This module reads those types from the prepared
- * statement the caller already has and, for the unprepared fallback, prepares
- * once just to read them.
- *
- * A value the driver can infer on its own still reaches execution when the
- * prepare failed, so DuckDB reports the real SQL problem instead of a codec's
- * `MissingType`.
- *
- * @internal
- * @since 4.0.0
- */
 import type * as Duckdb from "@duckdb/node-api"
 import { DuckdbCodecError, encodeValue } from "../DuckdbTypeCodec.ts"
 
-/**
- * Runs one prepared statement after its parameters have been bound.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export type PreparedRun<A> = (prepared: Duckdb.DuckDBPreparedStatement) => Promise<A>
 
-/**
- * Reads the type DuckDB inferred for one placeholder. A single placeholder
- * whose type cannot be inferred (`select ? as x`) throws; the caller records
- * `undefined` and lets {@link encodeValue} decide whether the value can still
- * be bound by driver inference.
- *
- * @internal
- * @since 4.0.0
- */
+// A single placeholder whose type cannot be inferred (`select ? as x`) throws;
+// the caller records `undefined` and lets `encodeValue` decide whether the value
+// can still be bound by driver inference.
 const parameterType = (
   prepared: Duckdb.DuckDBPreparedStatement,
   index: number
@@ -47,18 +18,7 @@ const parameterType = (
   }
 }
 
-/**
- * Runs a single prepared statement.
- *
- * The statement comes from `extractStatements`, so DuckDB parses and plans the
- * SQL exactly once per execution; the types read from that same prepared
- * statement encode `Date`, array, struct and `BLOB` parameters, and binding
- * uses the encoded values directly. `destroySync` runs in `finally` so an
- * interrupted or failed execution still releases the statement.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const runPreparedStatement = async <A>(
   extracted: Duckdb.DuckDBExtractedStatements,
   params: ReadonlyArray<unknown>,
@@ -74,25 +34,18 @@ export const runPreparedStatement = async <A>(
   }
 }
 
-/**
- * Parameter types read from a prepare, or the prepare failure when the engine
- * rejected the statement.
- */
+// Parameter types read from a prepare, or the prepare failure when the engine
+// rejected the statement.
 type ParameterInference =
   | { readonly types: ReadonlyArray<Duckdb.DuckDBType | undefined>; readonly failure?: undefined }
   | { readonly types?: undefined; readonly failure: unknown }
 
-/**
- * Reads the parameter type DuckDB inferred for each placeholder, so a `Date`,
- * array, object or `Uint8Array` can be encoded before binding.
- *
- * This is the unprepared fallback: it prepares separately, so it is only used
- * for text the engine cannot extract as a single statement. `prepare` can fail
- * for a statement the driver rejects at prepare time; the failure is returned
- * so {@link encodeParameters} can surface it when a value needs the missing
- * type, while driver-inferred values still reach execution and receive the
- * engine's error there.
- */
+// The unprepared fallback: it prepares separately, so it is only used for text
+// the engine cannot extract as a single statement. `prepare` can fail for a
+// statement the driver rejects at prepare time; the failure is returned so
+// `encodeParameters` can surface it when a value needs the missing type, while
+// driver-inferred values still reach execution and receive the engine's error
+// there.
 const parameterTypes = async (
   connection: Duckdb.DuckDBConnection,
   sql: string,
@@ -115,12 +68,7 @@ const parameterTypes = async (
   }
 }
 
-/**
- * Encodes the bind values for an unprepared statement.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const encodeParameters = async (
   connection: Duckdb.DuckDBConnection,
   sql: string,
