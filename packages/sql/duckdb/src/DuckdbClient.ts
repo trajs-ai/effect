@@ -1,30 +1,5 @@
 /**
- * DuckDB driver for Effect SQL, backed by `@duckdb/node-api`.
- *
- * **Details**
- *
- * This module provides both the DuckDB-specific {@link DuckdbClient} service
- * and the generic {@link Client.SqlClient} service. `make` opens a DuckDB
- * instance through the process-wide instance cache, creates a scoped
- * connection provider, pings the database by default, and closes every
- * connection when its scope ends.
- *
- * The instance is shared per database file and instance configuration: clients
- * built for the same file with the same options reuse one `DuckDBInstance`, and
- * it closes when the last of them closes. DuckDB itself allows only one
- * configuration per file in a process, so a client that asks for different
- * options while the file is open fails with a non-retryable `SqlError` that
- * names the conflicting options; {@link DuckdbClientConfig.options} and the
- * typed shortcuts document which values form that configuration. In-memory
- * databases are never shared.
- *
- * Connections are acquired from a serialized single connection by default;
- * pass `connectionStrategy` to swap in another policy, such as
- * `pooledConnections`.
- *
- * Connection leasing lives in `DuckdbPool`; construction lives in
- * `internal/make.ts`. The connection adapter, the attach statement builder and
- * the appender wrapper are internal.
+ * DuckDB support for Effect SQL, backed by `@duckdb/node-api`.
  *
  * @stability unstable
  * @since 4.0.0
@@ -44,7 +19,7 @@ import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
 import { makeClient } from "./internal/make.ts"
 
 /**
- * Unique runtime identifier used to tag `DuckdbClient` values.
+ * The runtime type identifier for `DuckdbClient`.
  *
  * @stability unstable
  * @category type IDs
@@ -53,7 +28,7 @@ import { makeClient } from "./internal/make.ts"
 export const TypeId: TypeId = "~@effect/sql-duckdb/DuckdbClient"
 
 /**
- * Type-level literal for the `DuckdbClient` runtime identifier.
+ * The type-level identifier for `DuckdbClient`.
  *
  * @stability unstable
  * @category type IDs
@@ -74,40 +49,28 @@ export interface DuckdbClient extends Client.Base {
   readonly config: DuckdbClientConfig
   /**
    * The `@duckdb/node-api` instance behind this client, for driver features
-   * the SQL client does not wrap, such as appenders or custom functions.
-   * Requests made directly on it bypass this client's connection strategy,
-   * tracing and interruption handling. It is closed when the last client that
-   * shares it closes.
+   * the SQL client does not wrap. Requests made directly on it bypass this
+   * client's connection strategy, tracing and interruption handling.
    */
   readonly instance: Duckdb.DuckDBInstance
   /**
    * Compiles and executes one multi-row `INSERT` through this client, returning
    * the `RETURNING` rows (an empty array without a `RETURNING` projection).
-   * See `DuckdbInsert.insertQuery` for the accepted options.
    *
    * **Details**
    *
-   * Identifiers are compiled with this client's compiler, so
-   * `transformQueryNames` applies to the table, the columns, the `ON CONFLICT`
-   * targets and the `RETURNING` list, exactly as it does for a template
-   * statement.
+   * Identifiers go through this client's compiler, so `transformQueryNames`
+   * applies to the table, the columns, the `ON CONFLICT` targets and the
+   * `RETURNING` list.
    */
   readonly insertQuery: <A extends object = Record<string, unknown>>(
     options: DuckdbInsertOptions
   ) => Effect.Effect<ReadonlyArray<A>, SqlError>
   /**
-   * Runs `f` with a bulk appender on `table`.
-   *
-   * **Details**
-   *
-   * The client leases one connection from its `connectionStrategy` and closes
-   * the appender when `f` returns, fails or is interrupted. Inside
-   * `client.withTransaction` the appender uses the transaction's connection, so
-   * rows it appends are committed or rolled back with that transaction. Every
-   * call records a `duckdb.appender` span naming the target table.
-   *
-   * This is the only supported way to bulk-write rows: it participates in the
-   * client's transactions, spans and connection strategy.
+   * Runs `f` with a bulk appender on `table`. The appender is closed and the
+   * connection released when `f` returns, fails or is interrupted; inside
+   * `withTransaction` it uses the transaction's connection, so its rows commit
+   * or roll back with that transaction.
    */
   readonly withAppender: <A, E, R>(
     table: string,
@@ -117,10 +80,6 @@ export interface DuckdbClient extends Client.Base {
 
 /**
  * Service tag for the active DuckDB SQL client.
- *
- * **When to use**
- *
- * Use to access or provide a DuckDB SQL client through the Effect context.
  *
  * @stability unstable
  * @category services
@@ -132,15 +91,7 @@ export const DuckdbClient = Context.Service<DuckdbClient, DuckdbClient & Client.
 
 export {
   /**
-   * Configuration for creating a DuckDB client, combining
-   * `@duckdb/node-api` instance options with optional Effect-side span
-   * attributes and query/result name transforms.
-   *
-   * **Details**
-   *
-   * Each field documents whether it is part of the instance configuration (the
-   * cache key that DuckDB allows only one value of per file) or an Effect-side
-   * option. See `DuckdbClientConfig` for the full per-field description.
+   * Configuration for creating a DuckDB client.
    *
    * @stability unstable
    * @category models
@@ -150,15 +101,10 @@ export {
 } from "./DuckdbClientConfig.ts"
 
 /**
- * Creates a `DuckdbClient` from a configuration.
- *
- * **Details**
- *
- * The instance is taken from the process-wide cache: clients for the same file
- * and the same instance configuration share it, and it closes when the last of
- * them closes. A client that asks for a different configuration while the file
- * is open fails with a non-retryable `SqlError` naming the conflicting options.
- * DuckDB is pinged by default so a failing open surfaces at construction.
+ * Creates a `DuckdbClient` from a configuration. The instance comes from the
+ * process-wide cache: clients for the same file and instance configuration share
+ * it, and it closes when the last of them closes; DuckDB is pinged by default,
+ * so a failing open surfaces here.
  *
  * @stability unstable
  * @category constructors

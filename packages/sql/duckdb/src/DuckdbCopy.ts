@@ -1,19 +1,8 @@
 /**
- * `COPY ... FROM` bulk loading for DuckDB.
- *
- * **Details**
- *
- * `COPY` is the fastest way to load a CSV, Parquet or JSON file into a table.
- * The source path is always a bind parameter, so a path that comes from user
- * input cannot change the statement — DuckDB reads it as a path (or glob), not
- * as SQL. Option keys are restricted to plain identifiers and option values are
- * rendered as validated literals, because DuckDB does not accept parameters in
+ * `COPY ... FROM` bulk loading for DuckDB. The source path is always a bind
+ * parameter, so a path from user input cannot change the statement; options are
+ * rendered as validated literals because DuckDB does not accept parameters in
  * the `COPY` option list.
- *
- * {@link copyFrom} takes a `DuckdbClient` rather than any `SqlClient`: the
- * statement uses DuckDB syntax, so a client for another dialect must not
- * compile it. The target table is a compiler segment, so
- * `transformQueryNames` applies.
  *
  * @stability unstable
  * @since 4.0.0
@@ -38,8 +27,7 @@ export interface DuckdbCopyFromOptions {
    */
   readonly table: string
   /**
-   * Source path or glob. It is always bound as a parameter, never interpolated
-   * into the SQL text.
+   * Source path or glob, always bound as a parameter.
    */
   readonly from: string
   /**
@@ -52,9 +40,9 @@ export interface DuckdbCopyFromOptions {
    */
   readonly header?: boolean | undefined
   /**
-   * Extra `COPY` options, such as `delim`, `quote`, `nullstr` or
-   * `compression`. Keys must be plain identifiers; string values are escaped
-   * as SQL string literals.
+   * Extra `COPY` options, such as `delim`, `quote`, `nullstr` or `compression`.
+   * Keys must be plain identifiers; string values are escaped as SQL string
+   * literals.
    */
   readonly options?: Readonly<Record<string, string | number | bigint | boolean>> | undefined
 }
@@ -65,10 +53,7 @@ export interface DuckdbCopyFromOptions {
  * **Details**
  *
  * Only a `DuckdbClient` is accepted: the statement is DuckDB syntax and the
- * client's compiler is what renders the target table. Passing a client for
- * another dialect is a type error, and a value that was not created by
- * `DuckdbClient.make` fails with a `SqlError` instead of running DuckDB SQL on
- * it.
+ * client's compiler renders the target table, so `transformQueryNames` applies.
  *
  * @stability unstable
  * @category combinators

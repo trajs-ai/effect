@@ -72,9 +72,9 @@ const isDuplicateKey = (detail: string): boolean => /duplicate key/i.test(detail
 // - `TransactionContext Error: Failed to commit: Catalog write-write conflict
 //   on create with "t"` (also `... on alter with ...`)
 //
-// This used to be `/conflict/i`, which promoted any TransactionContext detail
-// containing the word - a conflicting catalog dependency, for example - to a
-// retryable `SerializationError`.
+// The messages are matched exactly: a broad `/conflict/i` match would promote
+// any TransactionContext detail containing the word - a conflicting catalog
+// dependency, for example - to a retryable `SerializationError`.
 const isWriteConflict = (detail: string): boolean =>
   /^Conflict on (?:update|tuple deletion)!$/i.test(detail) ||
   /Catalog write-write conflict on (?:create|alter) with /i.test(detail)

@@ -1,27 +1,9 @@
 /**
  * DuckDB adapter for the shared Effect SQL migration runner.
  *
- * This module re-exports the common `Migrator` loaders and error types and
- * provides `run` and `layer` helpers that apply ordered migrations through the
- * current DuckDB `SqlClient`. `run` returns the applied migration IDs and
- * names, while `layer` runs the migrations during layer construction and
- * provides no services.
- *
- * **Details**
- *
- * DuckDB supports transactional DDL and the SQLite-style migration table, so the
- * shared `Migrator` runs the whole batch in one explicit transaction: a failing
- * migration rolls back every table and every recorded ID from that batch.
- * DuckDB has no `SAVEPOINT`, so a batch is all-or-nothing and a nested
- * transaction cannot be retried on its own.
- *
- * When `schemaDirectory` is set, the dump is rendered from DuckDB's catalog
- * (`duckdb_schemas`, `duckdb_sequences`, `duckdb_tables`, `duckdb_views`,
- * `duckdb_indexes`) plus the rows of the migrations table, and written to
- * `<schemaDirectory>/_schema.sql`. DuckDB stores the DDL of tables, views,
- * indexes and sequences, so replaying the dump recreates the same objects,
- * including nested schemas and identifiers that need quoting. User-defined
- * types and macros are not part of the dump yet; see `docs/MIGRATIONS.md`.
+ * A batch runs in one explicit transaction, so a failing migration rolls back
+ * every table and recorded ID from that batch; DuckDB has no `SAVEPOINT`. With
+ * `schemaDirectory`, the schema is also dumped to `<schemaDirectory>/_schema.sql`.
  *
  * @stability unstable
  * @since 4.0.0
@@ -147,12 +129,6 @@ const dumpSchema = Effect.fnUntraced(
 /**
  * Runs SQL migrations for DuckDB using the supplied migrator options and
  * returns the applied migration IDs and names.
- *
- * **Details**
- *
- * With `schemaDirectory`, a successful batch also writes the schema to
- * `<schemaDirectory>/_schema.sql`. That dump needs `FileSystem` and `Path` in
- * the environment, matching the other dialects that support schema dumps.
  *
  * @stability unstable
  * @category running
