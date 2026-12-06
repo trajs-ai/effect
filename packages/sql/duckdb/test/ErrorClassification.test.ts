@@ -12,10 +12,10 @@
  *
  * @since 4.0.0
  */
-import { DuckdbError } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
+import { classifyError } from "../src/internal/classify.ts"
 import {
   assertSqlError,
   captureAbortedTransaction,
@@ -26,6 +26,7 @@ import {
   faults,
   interruptQuery,
   rawConnection,
+  sqlErrorCauseCategory,
   sqlErrorCauseMessage,
   tempDatabase,
   withClient,
@@ -50,9 +51,7 @@ const expectations = {
 } as const satisfies Record<keyof typeof faults, ExpectedSqlError>
 
 const classify = (cause: unknown): SqlError["reason"] =>
-  DuckdbError.classifyError(cause, "DuckdbClient: Failed to execute statement", "execute")
-
-const causeOf = (error: SqlError): DuckdbError.DuckdbError => error.reason.cause as DuckdbError.DuckdbError
+  classifyError(cause, "DuckdbClient: Failed to execute statement", "execute")
 
 describe("real DuckDB categories", () => {
   for (const [key, fault] of Object.entries(faults)) {
@@ -61,7 +60,7 @@ describe("real DuckDB categories", () => {
         Effect.gen(function*() {
           const error = yield* captureFault(client, fault, database)
           assertSqlError(error, expectations[key as keyof typeof expectations])
-          assert.strictEqual(causeOf(error).category, fault.category)
+          assert.strictEqual(sqlErrorCauseCategory(error), fault.category)
           assert.include(sqlErrorCauseMessage(error), `${fault.category} Error:`)
           if (key === "unique") {
             assert.strictEqual((error.reason as { readonly constraint: string }).constraint, "unknown")
@@ -75,7 +74,7 @@ describe("real DuckDB categories", () => {
       Effect.gen(function*() {
         const error = yield* captureAbortedTransaction(client)
         assertSqlError(error, { reason: "UnknownError", retryable: false })
-        assert.strictEqual(causeOf(error).category, "TransactionContext")
+        assert.strictEqual(sqlErrorCauseCategory(error), "TransactionContext")
         assert.match(String(error.message), /aborted/i)
         assert.match(String(error.message), /rollback/i)
       })
@@ -95,7 +94,7 @@ describe("real DuckDB categories", () => {
         const reason = classify(raw)
         assert.strictEqual(reason._tag, "SerializationError")
         assert.isTrue(reason.isRetryable)
-        assert.strictEqual((reason.cause as DuckdbError.DuckdbError).category, "TransactionContext")
+        assert.strictEqual(sqlErrorCauseCategory({ reason }), "TransactionContext")
       })
     ))
 
@@ -126,7 +125,7 @@ describe("real DuckDB categories", () => {
         const reason = classify(raw)
         assert.strictEqual(reason._tag, "UnknownError")
         assert.isFalse(reason.isRetryable)
-        assert.strictEqual((reason.cause as DuckdbError.DuckdbError).category, "Resource In Use")
+        assert.strictEqual(sqlErrorCauseCategory({ reason }), "Resource In Use")
         assert.match(String(reason.message), /drain or destroy/i)
       })
     ))
@@ -138,7 +137,7 @@ describe("real DuckDB categories", () => {
       const reason = classify(raw)
       assert.strictEqual(reason._tag, "UnknownError")
       assert.isFalse(reason.isRetryable)
-      assert.strictEqual((reason.cause as DuckdbError.DuckdbError).category, "INTERRUPT")
+      assert.strictEqual(sqlErrorCauseCategory({ reason }), "INTERRUPT")
       assert.match(String(reason.message), /interrupt/i)
     }))
 })

@@ -33,7 +33,6 @@ import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
-import * as DuckdbError from "./DuckdbError.ts"
 import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
 import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
 import {
@@ -45,6 +44,7 @@ import {
 } from "./DuckdbPool.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 import { attachStatement, type DuckdbAttachConfig, type DuckdbAttachType } from "./internal/attach.ts"
+import { classifyError } from "./internal/classify.ts"
 import { compileAndRun } from "./internal/execute.ts"
 
 export {
@@ -264,7 +264,7 @@ export const make = (
         try: () => Duckdb.DuckDBInstance.fromCache(filename, instanceOptions(options)),
         catch: (cause) =>
           new SqlError({
-            reason: DuckdbError.classifyError(
+            reason: classifyError(
               cause,
               "DuckdbClient: Failed to open the database",
               "connect",
@@ -331,7 +331,7 @@ export const make = (
 const attachFailure = (alias: string, error: SqlError): SqlError => {
   const cause = (error.reason as { readonly cause?: unknown }).cause
   return new SqlError({
-    reason: DuckdbError.classifyError(
+    reason: classifyError(
       cause ?? error,
       `DuckdbClient: Failed to attach database "${alias}"`,
       "connect",

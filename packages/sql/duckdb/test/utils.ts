@@ -15,7 +15,7 @@
  * @since 4.0.0
  */
 import * as Duckdb from "@duckdb/node-api"
-import { DuckdbClient, DuckdbError } from "@effect/sql-duckdb"
+import { DuckdbClient } from "@effect/sql-duckdb"
 import { assert } from "@effect/vitest"
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -30,6 +30,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { classifyError } from "../src/internal/classify.ts"
 
 /*
  * Assertion helpers for the `@effect/sql-duckdb` suite.
@@ -208,6 +209,26 @@ export const assertSqlError = (
 export const sqlErrorCauseMessage = (error: SqlError): string => {
   const cause = (error.reason as { readonly cause?: unknown }).cause
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+/**
+ * Returns the DuckDB category recorded on the classified cause, if any.
+ *
+ * **Details**
+ *
+ * The parser and the tagged cause are internal, so assertions read the
+ * category structurally instead of importing a type the package does not
+ * publish.
+ *
+ * @since 4.0.0
+ */
+export const sqlErrorCauseCategory = (error: Pick<SqlError, "reason">): string | undefined => {
+  const cause = (error.reason as { readonly cause?: unknown }).cause
+  if (typeof cause !== "object" || cause === null || !("category" in cause)) {
+    return undefined
+  }
+  const category = (cause as { readonly category?: unknown }).category
+  return typeof category === "string" ? category : undefined
 }
 
 /**
@@ -787,7 +808,7 @@ const DEFAULT_TOKEN = "quack-test-token"
 
 const sqlError = (message: string, cause: unknown): SqlError =>
   new SqlError({
-    reason: DuckdbError.classifyError(cause, message, "execute")
+    reason: classifyError(cause, message, "execute")
   })
 
 const run = (
@@ -1024,14 +1045,14 @@ export const rawExec = (
  *
  * **Details**
  *
- * The implementation lives in `src/DuckdbError.ts` because error
+ * The implementation lives in `src/internal/errorMessage.ts` because error
  * classification needs the same redaction before a message reaches a log line.
  * This module only re-exports it, so fixtures and tests cannot drift from the
  * behavior the driver ships.
  *
  * @since 4.0.0
  */
-export { REDACTED_LITERAL, sanitizeSql } from "@effect/sql-duckdb/DuckdbError"
+export { REDACTED_LITERAL, sanitizeSql } from "../src/internal/errorMessage.ts"
 
 /*
  * DuckDB versions the test suite is pinned to.

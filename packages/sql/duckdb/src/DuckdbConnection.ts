@@ -34,9 +34,9 @@ import type * as Scope from "effect/Scope"
 import type { Connection } from "effect/sql/SqlConnection"
 import { SqlError, SqlSyntaxError, UnknownError } from "effect/sql/SqlError"
 import * as Stream from "effect/Stream"
-import * as DuckdbError from "./DuckdbError.ts"
 import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
+import { classifyError } from "./internal/classify.ts"
 import { extractStatements } from "./internal/statements.ts"
 
 /**
@@ -67,7 +67,7 @@ export const makeConnection = (
         try: () => instance.connect(),
         catch: (cause) =>
           new SqlError({
-            reason: DuckdbError.classifyError(
+            reason: classifyError(
               cause,
               "DuckdbClient: Failed to open a connection",
               "connect",
@@ -347,7 +347,7 @@ const readStream = (
         new SqlError({
           reason: cause instanceof DuckdbCodecError
             ? new UnknownError({ message: cause.message, operation: "stream", cause })
-            : DuckdbError.classifyError(cause, "DuckdbClient: Failed to read a streamed chunk", "stream")
+            : classifyError(cause, "DuckdbClient: Failed to read a streamed chunk", "stream")
         })
     )
   )
@@ -383,7 +383,7 @@ const withInterrupt = <A>(
             new SqlError({
               reason: cause instanceof DuckdbCodecError
                 ? new UnknownError({ message: cause.message, operation, cause })
-                : DuckdbError.classifyError(cause, message, operation)
+                : classifyError(cause, message, operation)
             })
           )
         )

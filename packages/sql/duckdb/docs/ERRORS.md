@@ -12,10 +12,15 @@ LINE 1: <sql>
         ^^^^^
 ```
 
-`@effect/sql-duckdb` parses that text once in
-`DuckdbError.parseMessage`, keeps the original message on the cause, and maps
-the category to a structured `SqlErrorReason`. `SqlError.isRetryable` then
-delegates to the reason type, so callers do not have to branch on strings.
+`@effect/sql-duckdb` parses that text once in its internal
+`src/internal/errorMessage.ts`, keeps the original message on the cause, and
+maps the category to a structured `SqlErrorReason`. `SqlError.isRetryable`
+then delegates to the reason type, so callers do not have to branch on
+strings.
+
+The parser is internal on purpose: it follows the message format of one engine
+version and is not part of the package's public API. The public error surface
+is `SqlError` and `SqlErrorReason` from `effect/sql/SqlError`.
 
 ## Example
 
@@ -69,6 +74,7 @@ driver version starts adding a quoted identifier. Every other constraint kind
 | `TransactionContext Error` (aborted, nested `BEGIN`, no active transaction) | `UnknownError`        | no        | error inside `BEGIN`, `BEGIN` inside `BEGIN` |
 | `TransactionContext Error` (write conflict)                                 | `SerializationError`  | yes       | two transactions updating one row            |
 | `TransactionContext Error` (duplicate key at `COMMIT`)                      | `UniqueViolation`     | no        | optimistic conflict that violates a key      |
+| `Connection Error` (same file, different configuration)                     | `UnknownError`        | no        | second `fromCache` with other options        |
 | `INTERRUPT Error`                                                           | `UnknownError`        | no        | `connection.interrupt()` during a query      |
 | `Resource In Use Error`                                                     | `UnknownError`        | no        | undrained stream, attaching one file twice   |
 | `IO Error`                                                                  | `ConnectionError`     | yes       | `COPY` into a missing directory              |
@@ -79,6 +85,11 @@ driver version starts adding a quoted identifier. Every other constraint kind
 | `Not Implemented Error`                                                     | `UnknownError`        | no        | message-level contract only                  |
 | `Internal Error`                                                            | `UnknownError`        | no        | message-level contract only                  |
 | anything else                                                               | `UnknownError`        | no        | message-level contract only                  |
+
+`TransactionContext` is only retryable for the messages the conflict manager
+emits - `Conflict on update!`, `Conflict on tuple deletion!` - and for a
+catalog write-write conflict reported at commit. A detail that merely mentions
+a conflicting dependency is not a write conflict and stays `UnknownError`.
 
 The retryable set is exactly: connection/open failures, write conflicts
 (`SerializationError`), file-lock conflicts (`LockTimeoutError`) and statement
@@ -114,13 +125,19 @@ rather than in this package.
 If you need to distinguish them, read the category from the cause:
 
 ```ts
-import { DuckdbClient, DuckdbError } from "@effect/sql-duckdb"
+import { DuckdbClient } from "@effect/sql-duckdb"
 import { Effect } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 
+// The classified cause keeps the DuckDB category as a field. Its type is
+// internal, so read the field structurally instead of importing it.
 const categoryOf = (error: SqlError): string | undefined => {
   const cause = error.reason.cause
-  return cause instanceof DuckdbError.DuckdbError ? cause.category : undefined
+  if (typeof cause !== "object" || cause === null || !("category" in cause)) {
+    return undefined
+  }
+  const category = (cause as { readonly category?: unknown }).category
+  return typeof category === "string" ? category : undefined
 }
 
 const program = Effect.gen(function*() {
@@ -133,8 +150,8 @@ const program = Effect.gen(function*() {
 
 ## What the cause keeps
 
-Every classified failure carries a `DuckdbError.DuckdbError` as
-`reason.cause`:
+Every classified failure carries a tagged `DuckdbError` cause (declared in
+`src/internal/classify.ts`; it is not exported) as `reason.cause`:
 
 | Field        | Content                                                 |
 | ------------ | ------------------------------------------------------- |
@@ -156,6 +173,8 @@ not part of the default message.
 
 - `test/DuckdbError.test.ts` — every category, the parser,
   retryability, unknown-category preservation, redaction and truncation.
+- `test/PublicErrorSurface.test.ts` — the message parser and the tagged cause
+  stay internal instead of leaking into the barrel.
 - `test/ErrorClassification.test.ts` — real in-memory and
   file-backed failures for every category 2.0.1 can raise portably, including
   `SAVEPOINT`, aborted transactions, write conflicts, read-only writes,

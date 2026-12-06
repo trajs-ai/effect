@@ -1,6 +1,6 @@
 /**
- * Unit contract for `DuckdbError`: message parsing, category mapping, retry
- * semantics and the redaction of SQL before it reaches a log line.
+ * Unit contract for error classification: message parsing, category mapping,
+ * retry semantics and the redaction of SQL before it reaches a log line.
  *
  * **Details**
  *
@@ -12,22 +12,25 @@
  *
  * @since 4.0.0
  */
-import { DuckdbError } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { SqlErrorReason } from "effect/sql/SqlError"
+import { classifyError, DuckdbError } from "../src/internal/classify.ts"
+import { parseMessage, REDACTED_LITERAL, sanitizeSql } from "../src/internal/errorMessage.ts"
 
 interface ClassifiedCase {
   readonly category: string
   readonly message: string
   readonly reason: string
   readonly retryable: boolean
+  /** Context the client classifies in; `make` opens with `"connection"`. */
+  readonly fallback?: "connection" | "unknown"
 }
 
-const classify = (message: string): SqlErrorReason =>
-  DuckdbError.classifyError(new Error(message), "DuckdbClient: Failed to execute statement", "execute")
+const classify = (message: string, fallback: "connection" | "unknown" = "unknown"): SqlErrorReason =>
+  classifyError(new Error(message), "DuckdbClient: Failed to execute statement", "execute", fallback)
 
-const causeOf = (reason: SqlErrorReason): DuckdbError.DuckdbError => reason.cause as DuckdbError.DuckdbError
+const causeOf = (reason: SqlErrorReason): DuckdbError => reason.cause as DuckdbError
 
 const cases: ReadonlyArray<ClassifiedCase> = [
   {
@@ -107,16 +110,40 @@ const cases: ReadonlyArray<ClassifiedCase> = [
     retryable: false
   },
   {
+    // Real message: DuckDB's conflict manager reports an optimistic-concurrency
+    // failure on an updated row as exactly `Conflict on update!`.
     category: "TransactionContext",
     message: "TransactionContext Error: Conflict on update!",
     reason: "SerializationError",
     retryable: true
   },
   {
+    // Real message: same conflict manager, deleting a row another transaction
+    // already updated.
     category: "TransactionContext",
-    message: "TransactionContext Error: Failed to commit: Conflicting transaction",
+    message: "TransactionContext Error: Conflict on tuple deletion!",
     reason: "SerializationError",
     retryable: true
+  },
+  {
+    // Real shape: the commit path wraps the inner failure with
+    // `Failed to commit: %s`, and catalog write-write conflicts are one of the
+    // inner messages DuckDB 2.0.1 ships (`Catalog write-write conflict on
+    // create with %s`).
+    category: "TransactionContext",
+    message: `TransactionContext Error: Failed to commit: Catalog write-write conflict on create with "t"`,
+    reason: "SerializationError",
+    retryable: true
+  },
+  {
+    // Synthetic boundary: the rule used to be `/conflict/i`, so any
+    // TransactionContext detail that merely mentioned a conflicting dependency
+    // became a retryable SerializationError. Only the conflict-manager messages
+    // above describe a transaction that can be retried.
+    category: "TransactionContext",
+    message: `TransactionContext Error: Failed to commit: conflicting dependency for table "t"`,
+    reason: "UnknownError",
+    retryable: false
   },
   {
     category: "TransactionContext",
@@ -124,6 +151,17 @@ const cases: ReadonlyArray<ClassifiedCase> = [
       `TransactionContext Error: Failed to commit: PRIMARY KEY or UNIQUE constraint violation: duplicate key "1"`,
     reason: "UniqueViolation",
     retryable: false
+  },
+  {
+    // Real message: a second `DuckDBInstance.fromCache` for the same file with
+    // different options. No retry can succeed until the configuration matches,
+    // so it must not carry the retryable `ConnectionError` reason.
+    category: "Connection",
+    message:
+      "Connection Error: Can't open a connection to same database file with a different configuration than existing connections",
+    reason: "UnknownError",
+    retryable: false,
+    fallback: "connection"
   },
   {
     category: "INTERRUPT",
@@ -182,11 +220,11 @@ const cases: ReadonlyArray<ClassifiedCase> = [
   }
 ]
 
-describe("DuckdbError.classifyError", () => {
+describe("classifyError", () => {
   it.effect("maps every documented DuckDB category to a reason and retry policy", () =>
     Effect.sync(() => {
       for (const testCase of cases) {
-        const reason = classify(testCase.message)
+        const reason = classify(testCase.message, testCase.fallback ?? "unknown")
         const cause = causeOf(reason)
         assert.strictEqual(reason._tag, testCase.reason, `${testCase.category} reason`)
         assert.strictEqual(reason.isRetryable, testCase.retryable, `${testCase.category} retryability`)
@@ -223,13 +261,13 @@ describe("DuckdbError.classifyError", () => {
     }))
 })
 
-describe("DuckdbError tagged error", () => {
+describe("DuckdbError cause", () => {
   it.effect("keeps the raw message and original cause as a tagged error", () =>
     Effect.sync(() => {
       const original = new Error(`Parser Error: syntax error at or near "SELEC"`)
-      const reason = DuckdbError.classifyError(original, "DuckdbClient: Failed to execute statement", "execute")
+      const reason = classifyError(original, "DuckdbClient: Failed to execute statement", "execute")
       const cause = causeOf(reason)
-      assert.instanceOf(cause, DuckdbError.DuckdbError)
+      assert.instanceOf(cause, DuckdbError)
       assert.strictEqual(cause._tag, "DuckdbError")
       assert.strictEqual(cause.name, "DuckdbError")
       assert.strictEqual(cause.message, original.message)
@@ -239,11 +277,11 @@ describe("DuckdbError tagged error", () => {
     }))
 })
 
-describe("DuckdbError.parseMessage", () => {
+describe("parseMessage", () => {
   it.effect("extracts categories that contain spaces", () =>
     Effect.sync(() => {
       for (const category of ["Invalid Input", "Resource In Use", "Out of Memory", "Not Implemented"]) {
-        const parsed = DuckdbError.parseMessage(`${category} Error: detail`)
+        const parsed = parseMessage(`${category} Error: detail`)
         assert.strictEqual(parsed.category, category)
         assert.strictEqual(parsed.detail, "detail")
       }
@@ -251,7 +289,7 @@ describe("DuckdbError.parseMessage", () => {
 
   it.effect("keeps the LINE position, SQL fragment and caret", () =>
     Effect.sync(() => {
-      const parsed = DuckdbError.parseMessage(
+      const parsed = parseMessage(
         `Parser Error: syntax error at or near "SELEC"\n\nLINE 1: SELEC 1\n        ^^^^^`
       )
       assert.strictEqual(parsed.category, "Parser")
@@ -261,7 +299,7 @@ describe("DuckdbError.parseMessage", () => {
 
   it.effect("finds the category after driver context such as failed statement extraction", () =>
     Effect.sync(() => {
-      const parsed = DuckdbError.parseMessage(
+      const parsed = parseMessage(
         `Failed to extract statements: Parser Error: syntax error at or near "SELEC"\n\nLINE 1: SELEC 1\n        ^^^^^`
       )
       assert.strictEqual(parsed.category, "Parser")
@@ -271,7 +309,7 @@ describe("DuckdbError.parseMessage", () => {
   it.effect("keeps the whole message when there is no category prefix", () =>
     Effect.sync(() => {
       const message = "something went wrong without a DuckDB prefix"
-      const parsed = DuckdbError.parseMessage(message)
+      const parsed = parseMessage(message)
       assert.strictEqual(parsed.category, "Unknown")
       assert.strictEqual(parsed.detail, message)
       assert.strictEqual(parsed.rawMessage, message)
@@ -279,7 +317,7 @@ describe("DuckdbError.parseMessage", () => {
     }))
 })
 
-describe("DuckdbError log safety", () => {
+describe("log safety", () => {
   it.effect("redacts SQL literals and truncates the logged message, keeping the cause intact", () =>
     Effect.sync(() => {
       const raw =
@@ -301,9 +339,25 @@ describe("DuckdbError log safety", () => {
   it.effect("sanitizeSql masks doubled quotes and truncates", () =>
     Effect.sync(() => {
       assert.strictEqual(
-        DuckdbError.sanitizeSql("select 'a''b', 'c' from t"),
-        `select ${DuckdbError.REDACTED_LITERAL}, ${DuckdbError.REDACTED_LITERAL} from t`
+        sanitizeSql("select 'a''b', 'c' from t"),
+        `select ${REDACTED_LITERAL}, ${REDACTED_LITERAL} from t`
       )
-      assert.strictEqual(DuckdbError.sanitizeSql("select 1 from t where x = 1", 10), "select 1 f...")
+      assert.strictEqual(sanitizeSql("select 1 from t where x = 1", 10), "select 1 f...")
+    }))
+
+  it.effect("sanitizeSql redacts an unterminated literal to the end of the text", () =>
+    Effect.sync(() => {
+      assert.strictEqual(
+        sanitizeSql("select * from t where name = 'secret"),
+        `select * from t where name = ${REDACTED_LITERAL}`
+      )
+    }))
+
+  it.effect("sanitizeSql leaves dollar-quoted bodies alone, the documented limitation", () =>
+    Effect.sync(() => {
+      // The official PostgreSQL and SQLite drivers do not redact either; the
+      // known limitation is part of the contract, not an accident.
+      const sql = "select $$hunter2$$, $tag$hunter2$tag$"
+      assert.strictEqual(sanitizeSql(sql), sql)
     }))
 })
