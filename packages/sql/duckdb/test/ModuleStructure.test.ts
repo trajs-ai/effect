@@ -62,7 +62,7 @@ describe("DuckdbClient module split", () => {
   it("exports the connection, pool and SQL text entry points from their new modules", async () => {
     const connection = await readSource("DuckdbConnection.ts")
     assert.match(connection, /export const makeConnection\b/)
-    assert.match(connection, /export interface DuckdbConnection\b/)
+    assert.match(connection, /export (?:interface|type) DuckdbConnection\b/)
 
     const pool = await readSource("DuckdbPool.ts")
     for (const name of ["serializedConnections", "pooledConnections"]) {

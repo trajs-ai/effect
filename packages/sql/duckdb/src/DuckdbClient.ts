@@ -305,7 +305,6 @@ export const make = (
       ...(provider.transactionAcquirer === undefined ? {} : { transactionAcquirer: provider.transactionAcquirer }),
       onCommitFailure: provider.onCommitFailure,
       compiler,
-      isTransaction: provider.isTransaction,
       // DuckDB has no `SAVEPOINT`, so a nested transaction joins the one
       // already open in this fiber instead: the body runs on the same
       // connection, commits nothing on its own, and a failure propagates to the
