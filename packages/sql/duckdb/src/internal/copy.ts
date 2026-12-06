@@ -44,7 +44,7 @@ export class DuckdbCopyError extends Data.TaggedError("DuckdbCopyError")<{
 }> {}
 
 const fail = (reason: DuckdbCopyError["reason"], message: string): never => {
-  throw new DuckdbCopyError({ message: `DuckdbCopy: ${message}`, reason })
+  throw new DuckdbCopyError({ message: `DuckdbClient: ${message}`, reason })
 }
 
 const FORMATS: ReadonlyArray<DuckdbCopyFormat> = ["csv", "parquet", "json", "jsonl"]

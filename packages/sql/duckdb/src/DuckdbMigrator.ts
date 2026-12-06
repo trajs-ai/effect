@@ -73,17 +73,17 @@ const renderDump = (
   migrationsTable: string
 ): string => {
   const statements: Array<string> = [
-    ...schemas.map((name) => terminated(`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(name)}`)),
+    ...schemas.map((name) => terminated(`create schema if not exists ${quoteIdentifier(name)}`)),
     ...sequences.map(terminated),
     ...tables.map(terminated),
     ...views.map(terminated),
     ...indexes.map(terminated),
     ...migrations.map((migration) =>
       terminated(
-        `INSERT INTO ${
+        `insert into ${
           quoteIdentifier(migrationsTable)
-        } ("migration_id", "name", "created_at") VALUES (${migration.id}, ${quoteString(migration.name)}, ${
-          migration.createdAt === null ? "NULL" : `TIMESTAMP ${quoteString(migration.createdAt)}`
+        } ("migration_id", "name", "created_at") values (${migration.id}, ${quoteString(migration.name)}, ${
+          migration.createdAt === null ? "null" : `timestamp ${quoteString(migration.createdAt)}`
         })`
       )
     )
@@ -98,26 +98,26 @@ const dumpSchema = Effect.fnUntraced(
     const path_ = yield* Path.Path
 
     const [schemas, sequences, tables, views, indexes, migrations] = yield* Effect.all([
-      sql<{ readonly schema_name: string }>`SELECT schema_name FROM duckdb_schemas()
-        WHERE database_name = current_database() AND schema_name <> 'main'
-        ORDER BY schema_name`.withoutTransform,
+      sql<{ readonly schema_name: string }>`select schema_name from duckdb_schemas()
+        where database_name = current_database() and schema_name <> 'main'
+        order by schema_name`.withoutTransform,
       sql<{ readonly schema_name: string; readonly sequence_name: string; readonly sql: string | null }>`
-        SELECT schema_name, sequence_name, sql FROM duckdb_sequences()
-        WHERE database_name = current_database() AND NOT temporary AND sql IS NOT NULL
-        ORDER BY schema_name, sequence_name`.withoutTransform,
-      sql<{ readonly sql: string | null }>`SELECT sql FROM duckdb_tables()
-        WHERE database_name = current_database() AND NOT internal AND NOT temporary AND sql IS NOT NULL
-        ORDER BY schema_name, table_name`.withoutTransform,
-      sql<{ readonly sql: string | null }>`SELECT sql FROM duckdb_views()
-        WHERE database_name = current_database() AND NOT internal AND NOT temporary AND sql IS NOT NULL
-        ORDER BY schema_name, view_name`.withoutTransform,
-      sql<{ readonly sql: string | null }>`SELECT sql FROM duckdb_indexes()
-        WHERE database_name = current_database() AND sql IS NOT NULL
-        ORDER BY schema_name, index_name`.withoutTransform,
+        select schema_name, sequence_name, sql from duckdb_sequences()
+        where database_name = current_database() and not temporary and sql is not null
+        order by schema_name, sequence_name`.withoutTransform,
+      sql<{ readonly sql: string | null }>`select sql from duckdb_tables()
+        where database_name = current_database() and not internal and not temporary and sql is not null
+        order by schema_name, table_name`.withoutTransform,
+      sql<{ readonly sql: string | null }>`select sql from duckdb_views()
+        where database_name = current_database() and not internal and not temporary and sql is not null
+        order by schema_name, view_name`.withoutTransform,
+      sql<{ readonly sql: string | null }>`select sql from duckdb_indexes()
+        where database_name = current_database() and sql is not null
+        order by schema_name, index_name`.withoutTransform,
       sql<{ readonly migration_id: number; readonly name: string; readonly created_at: string | null }>`
-        SELECT migration_id, name, CAST(created_at AS VARCHAR) AS created_at
-        FROM ${sql(migrationsTable)}
-        ORDER BY migration_id`.withoutTransform
+        select migration_id, name, cast(created_at as varchar) as created_at
+        from ${sql(migrationsTable)}
+        order by migration_id`.withoutTransform
     ])
 
     const dump = renderDump(

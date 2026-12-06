@@ -127,7 +127,7 @@ const fail = (
   reason: DuckdbInsertError["reason"],
   message: string
 ): never => {
-  throw new DuckdbInsertError({ message: `DuckdbInsert: ${message}`, reason })
+  throw new DuckdbInsertError({ message: `DuckdbClient: ${message}`, reason })
 }
 
 const distinctColumns = (values: ReadonlyArray<Record<string, unknown>>): Array<string> => {

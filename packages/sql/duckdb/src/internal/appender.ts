@@ -37,7 +37,7 @@ const mapAppendFailure = (
   const message = errorMessage(cause)
   if (OPEN_RESULT.test(message)) {
     return new DuckdbAppenderError({
-      message: `DuckdbAppender: cannot append to "${table}" because the connection has an unread streaming ` +
+      message: `DuckdbClient: cannot append to "${table}" because the connection has an unread streaming ` +
         "result. Drain, close, or destroy the result before creating the appender.",
       reason: "OpenResult",
       table,
@@ -47,7 +47,7 @@ const mapAppendFailure = (
     })
   }
   return new DuckdbAppenderError({
-    message: `DuckdbAppender: failed to append to "${table}": ${message}`,
+    message: `DuckdbClient: failed to append to "${table}": ${message}`,
     reason: "AppendFailed",
     table,
     pendingRows,
@@ -81,7 +81,7 @@ export const makeAppender = (
       try: () => connection.createAppender(table),
       catch: (cause) =>
         new DuckdbAppenderError({
-          message: `DuckdbAppender: failed to create an appender for "${table}": ${errorMessage(cause)}`,
+          message: `DuckdbClient: failed to create an appender for "${table}": ${errorMessage(cause)}`,
           reason: "CreateFailed",
           table,
           pendingRows: 0,
@@ -119,7 +119,7 @@ export const fromInstance = (
         catch: (cause) =>
           new SqlError({
             reason: new ConnectionError({
-              message: "DuckdbAppender: Failed to open a connection",
+              message: "DuckdbClient: Failed to open a connection",
               operation: "connect",
               cause
             })
@@ -177,7 +177,7 @@ class WrappedAppender implements DuckdbAppender {
 
   private get closedError(): DuckdbAppenderError {
     return new DuckdbAppenderError({
-      message: `DuckdbAppender: appender for "${this.table}" is already closed`,
+      message: `DuckdbClient: appender for "${this.table}" is already closed`,
       reason: "Closed",
       table: this.table,
       pendingRows: 0,
@@ -204,7 +204,7 @@ class WrappedAppender implements DuckdbAppender {
         if (row.length !== this.columnCount) {
           return Effect.fail(
             new DuckdbAppenderError({
-              message: `DuckdbAppender: "${this.table}" has ${this.columnCount} columns but the row has ` +
+              message: `DuckdbClient: "${this.table}" has ${this.columnCount} columns but the row has ` +
                 `${row.length} values`,
               reason: "ColumnCount",
               table: this.table,
@@ -223,7 +223,7 @@ class WrappedAppender implements DuckdbAppender {
         } catch (cause) {
           return Effect.fail(
             new DuckdbAppenderError({
-              message: `DuckdbAppender: cannot encode a row for "${this.table}": ${errorMessage(cause)}`,
+              message: `DuckdbClient: cannot encode a row for "${this.table}": ${errorMessage(cause)}`,
               reason: "InvalidValue",
               table: this.table,
               pendingRows: this.pending,
@@ -275,9 +275,9 @@ class WrappedAppender implements DuckdbAppender {
         return Effect.fail(
           new DuckdbAppenderError({
             message: OPEN_RESULT.test(message)
-              ? `DuckdbAppender: cannot flush "${this.table}" because the connection has an unread streaming ` +
+              ? `DuckdbClient: cannot flush "${this.table}" because the connection has an unread streaming ` +
                 `result; ${pendingRows} buffered row(s) were discarded`
-              : `DuckdbAppender: failed to flush "${this.table}"; ${pendingRows} buffered row(s) were discarded: ${message}`,
+              : `DuckdbClient: failed to flush "${this.table}"; ${pendingRows} buffered row(s) were discarded: ${message}`,
             reason: OPEN_RESULT.test(message) ? "OpenResult" : "FlushFailed",
             table: this.table,
             pendingRows,
@@ -307,7 +307,7 @@ class WrappedAppender implements DuckdbAppender {
       this.pending = 0
       return Effect.fail(
         new DuckdbAppenderError({
-          message: `DuckdbAppender: failed to close "${this.table}"; ${pendingRows} buffered row(s) may have ` +
+          message: `DuckdbClient: failed to close "${this.table}"; ${pendingRows} buffered row(s) may have ` +
             `been lost: ${errorMessage(cause)}`,
           reason: "CloseFailed",
           table: this.table,

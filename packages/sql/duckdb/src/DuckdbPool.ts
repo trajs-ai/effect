@@ -113,7 +113,7 @@ const isNoTransactionActive = (error: SqlError): boolean => {
 }
 
 const rollback = (connection: Connection): Effect.Effect<void, SqlError> =>
-  connection.executeUnprepared("ROLLBACK", [], undefined).pipe(
+  connection.executeUnprepared("rollback", [], undefined).pipe(
     Effect.asVoid,
     Effect.catchIf(isNoTransactionActive, () => Effect.void)
   )

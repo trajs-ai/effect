@@ -90,9 +90,9 @@ export interface DuckdbAttachConfig {
  *
  * The alias is quoted as an identifier and the URL as a string literal, with
  * embedded quotes doubled, so neither can add SQL tokens. `type` becomes
- * `TYPE <name>` — DuckDB otherwise infers the scanner from the URL, which fails
- * for a remote `quack:` URI. Option names are validated and upper-cased;
- * booleans become bare options (`READ_ONLY`), strings are quoted and numbers are
+ * `type <name>` — DuckDB otherwise infers the scanner from the URL, which fails
+ * for a remote `quack:` URI. Option names are validated and lower-cased;
+ * booleans become bare options (`read_only`), strings are quoted and numbers are
  * emitted as-is.
  *
  * **Example** (Attaching a Quack server)
@@ -104,7 +104,7 @@ export interface DuckdbAttachConfig {
  *   type: "quack",
  *   options: { token: "secret" }
  * })
- * // ATTACH 'quack:127.0.0.1:9494' AS "remote" (TYPE quack, TOKEN 'secret')
+ * // attach 'quack:127.0.0.1:9494' as "remote" (type quack, token 'secret')
  * ```
  *
  * An invalid configuration throws, because it cannot produce one safe
@@ -125,21 +125,21 @@ export const attachStatement = (config: DuckdbAttachConfig): string => {
   }
   if (config.type !== undefined && !ATTACH_TYPES.has(config.type)) {
     throw new Error(
-      `DuckdbClient: attach type must be one of ${[...ATTACH_TYPES].join(", ")}, received ${String(config.type)}`
+      `DuckdbClient: attach type must be one of ${[...ATTACH_TYPES].join(", ")}, received ${config.type}`
     )
   }
 
   const options: Array<string> = []
   if (config.type !== undefined) {
-    options.push(`TYPE ${config.type}`)
+    options.push(`type ${config.type}`)
   }
   for (const [key, value] of Object.entries(config.options ?? {})) {
     if (!ATTACH_OPTION_NAME.test(key)) {
       throw new Error(`DuckdbClient: attach option name must be an identifier, received ${JSON.stringify(key)}`)
     }
-    const name = key.toUpperCase()
+    const name = key.toLowerCase()
     if (typeof value === "boolean") {
-      options.push(value ? name : `${name} FALSE`)
+      options.push(value ? name : `${name} false`)
     } else if (typeof value === "number") {
       options.push(`${name} ${value}`)
     } else if (typeof value === "string") {
@@ -151,6 +151,6 @@ export const attachStatement = (config: DuckdbAttachConfig): string => {
     }
   }
 
-  const statement = `ATTACH ${sqlStringLiteral(config.url)} AS ${sqlIdentifier(config.alias)}`
+  const statement = `attach ${sqlStringLiteral(config.url)} as ${sqlIdentifier(config.alias)}`
   return options.length === 0 ? statement : `${statement} (${options.join(", ")})`
 }
