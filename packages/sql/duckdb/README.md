@@ -10,22 +10,15 @@ npm install effect @effect/sql-duckdb
 
 ## Quick start
 
-A complete program: open an in-memory database, create a table, insert rows
-and read them back. The client is scoped, so the database closes when the
-program ends.
-
-<!-- example: examples/query.ts -->
+Open an in-memory database, create a table, insert rows and read them back.
+The client is scoped, so the database closes when the program ends.
 
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
 import { Effect } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 
-// Every example in this directory is a complete program: it opens its own
-// database, runs to completion and releases everything when the scope closes.
-// `test/docs/Examples.test.ts` imports `program` and runs it, and README.md
-// embeds the same source.
-export const program = Effect.scoped(
+const program = Effect.scoped(
   Effect.gen(function*() {
     const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
 
@@ -43,6 +36,8 @@ export const program = Effect.scoped(
     return { rows, values }
   })
 )
+
+Effect.runPromise(program)
 ```
 
 ## Documentation

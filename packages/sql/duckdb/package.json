@@ -43,8 +43,7 @@
     "AGENTS.md",
     "CLAUDE.md",
     "ai-docs/**/*",
-    "docs/**/*.md",
-    "examples/**/*.ts"
+    "docs/**/*.md"
   ],
   "publishConfig": {
     "access": "public",
@@ -62,11 +61,7 @@
     "codegen": "effect-utils codegen",
     "build": "tsc -b tsconfig.json && pnpm babel",
     "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
-    "check": "tsc -b tsconfig.json",
-    "test": "vitest run --config vitest.test.config.ts",
-    "test:watch": "vitest --config vitest.test.config.ts",
-    "coverage": "vitest run --config vitest.coverage.config.ts",
-    "bench": "vitest bench --config vitest.bench.config.ts --reporter=verbose"
+    "check": "tsc -b tsconfig.json"
   },
   "devDependencies": {
     "effect": "workspace:^"

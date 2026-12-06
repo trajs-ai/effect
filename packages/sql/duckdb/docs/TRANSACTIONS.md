@@ -11,7 +11,7 @@ directly, but three engine constraints shape this driver:
 
 Everything below was verified against DuckDB 2.0.1 / `@duckdb/node-api`
 2.0.1-r.1 on 2026-12-05 and is pinned by
-`test/integration/Transactions.test.ts`.
+`test/Transactions.test.ts`.
 
 ## Quick start
 
@@ -41,12 +41,10 @@ is a parser error; an isolation level cannot be selected per transaction. Do
 not pass `SqlClient.BeginTransaction` an isolation-level statement: the driver
 sends the statement as given, and DuckDB rejects it.
 
-## Executable example
+## Example
 
 A transfer commits, a transfer that drives a balance negative rolls back, and
 the final balances show only the first:
-
-<!-- example: examples/transaction.ts -->
 
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
@@ -277,7 +275,7 @@ fiber is interrupted or a stream is stopped early).
 
 ## Tests
 
-`test/integration/Transactions.test.ts` covers this document end to end:
+`test/Transactions.test.ts` covers this document end to end:
 
 | Contract                                            | Case                                                                                   |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -293,5 +291,5 @@ fiber is interrupted or a stream is stopped early).
 | read-only rejects writes                            | `reads work and writes are rejected with an AuthorizationError`                        |
 | multi-statement atomicity inside `withTransaction`  | `a multi-statement script is atomic only inside withTransaction`                       |
 
-`test/utils/Faults.ts` keeps the SQL that triggers real aborted transactions and
+`test/utils.ts` keeps the SQL that triggers real aborted transactions and
 write conflicts, so these cases do not depend on timing.

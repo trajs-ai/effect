@@ -9,7 +9,7 @@ model, and the schema dump.
 
 Everything below was verified against DuckDB 2.0.1 / `@duckdb/node-api`
 2.0.1-r.1 on 2026-12-05 and is pinned by
-`test/integration/Migrator.test.ts`.
+`test/Migrator.test.ts`.
 
 ## Quick start
 
@@ -41,12 +41,10 @@ Pass `schemaDirectory` to also write a schema dump; that requires
 `run` returns the applied `[id, name]` pairs and `[]` when everything is
 already applied. `layer` runs the same effect during layer construction.
 
-## Executable example
+## Example
 
 The program below applies two migrations and reruns them to show the second
 run is a no-op:
-
-<!-- example: examples/migrate.ts -->
 
 ```ts
 import { DuckdbClient, DuckdbMigrator } from "@effect/sql-duckdb"
@@ -228,7 +226,7 @@ it does not move the sequence into `main`.
 
 The dump contains schema and migration bookkeeping, not table data. It can be
 replayed into an empty database with
-`sql.unsafe(dump).unprepared`: `test/integration/Migrator.test.ts` does exactly
+`sql.unsafe(dump).unprepared`: `test/Migrator.test.ts` does exactly
 that and asserts the table, view, index, sequence and migration rows exist
 afterwards.
 
@@ -238,7 +236,7 @@ but have no complete stored DDL on 2.0.1. Add them when a consumer needs them.
 
 ## Tests
 
-`test/integration/Migrator.test.ts` covers this document end to end:
+`test/Migrator.test.ts` covers this document end to end:
 
 | Contract                                       | Case                                                           |
 | ---------------------------------------------- | -------------------------------------------------------------- |

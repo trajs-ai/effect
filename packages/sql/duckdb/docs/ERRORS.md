@@ -17,12 +17,10 @@ LINE 1: <sql>
 the category to a structured `SqlErrorReason`. `SqlError.isRetryable` then
 delegates to the reason type, so callers do not have to branch on strings.
 
-## Executable example
+## Example
 
 The program below runs a failing statement against a real database and reads
 the retryability and message off the structured `SqlError`:
-
-<!-- example: examples/errors.ts -->
 
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
@@ -102,7 +100,7 @@ it before starting a new query`.
 
 A category the classifier has never seen also degrades to `UnknownError`
 instead of throwing: the raw message is preserved on the cause and the
-category is kept in `cause.category`. `test/unit/ErrorClassification.test.ts`
+category is kept in `cause.category`. `test/DuckdbError.test.ts`
 pins that with a synthetic `Frobnicator Error`.
 
 ### Upstream limitation
@@ -156,9 +154,9 @@ not part of the default message.
 
 ## Tests
 
-- `test/unit/ErrorClassification.test.ts` — every category, the parser,
+- `test/DuckdbError.test.ts` — every category, the parser,
   retryability, unknown-category preservation, redaction and truncation.
-- `test/integration/ErrorClassification.test.ts` — real in-memory and
+- `test/ErrorClassification.test.ts` — real in-memory and
   file-backed failures for every category 2.0.1 can raise portably, including
   `SAVEPOINT`, aborted transactions, write conflicts, read-only writes,
   undrained streams and `interrupt()`.
