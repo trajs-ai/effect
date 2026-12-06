@@ -11,13 +11,18 @@
  *
  * The positional form is strict: every row must carry exactly the declared
  * columns. The `byName` form matches by name, accepts any key order, and
- * inserts `NULL` for a column a row omits. Identifiers are quoted segment by
- * segment, and every value is a bind parameter.
+ * inserts `NULL` for a column a row omits.
+ *
+ * Every identifier is compiled as a `Statement.Identifier` segment and every
+ * value as a bound parameter, so the statement goes through the same compiler
+ * as the template API: a client's `transformQueryNames` applies, and
+ * `RETURNING` names are quoted instead of being spliced into the SQL text.
  *
  * @stability unstable
  * @since 4.0.0
  */
 import * as Data from "effect/Data"
+import * as Statement from "effect/sql/Statement"
 import { quoteIdentifier, quoteString } from "./internal/sql.ts"
 
 /**
@@ -77,9 +82,10 @@ export interface DuckdbInsertOptions {
    */
   readonly onConflict?: DuckdbInsertConflict | undefined
   /**
-   * Raw `RETURNING` projection appended to the statement, such as `"id"`.
+   * Columns to project in a `RETURNING` clause. Each name is compiled as an
+   * identifier through the client's compiler, so a name cannot add SQL text.
    */
-  readonly returning?: string | undefined
+  readonly returning?: ReadonlyArray<string> | undefined
 }
 
 /**
@@ -157,11 +163,20 @@ const distinctColumns = (values: ReadonlyArray<Record<string, unknown>>): Array<
  * "values" (columns)`, which preserves name alignment and accepts a different
  * key order per row.
  *
+ * The text is built from compiler segments, not concatenated by hand:
+ * identifiers become `Statement.Identifier` segments and values become bound
+ * parameters, so the `compiler` (and its name transforms) renders them. Pass
+ * the client's compiler via `DuckdbClient.insertQuery` to have
+ * `transformQueryNames` apply; the default compiler applies no transform.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const insertQuery = (options: DuckdbInsertOptions): DuckdbInsertStatement => {
+export const insertQuery = (
+  options: DuckdbInsertOptions,
+  compiler: Statement.Compiler = Statement.makeCompilerSqlite()
+): DuckdbInsertStatement => {
   if (options.table.length === 0) {
     return fail("InvalidOption", "table must be a non-empty name")
   }
@@ -173,6 +188,9 @@ export const insertQuery = (options: DuckdbInsertOptions): DuckdbInsertStatement
   }
   if (options.columns !== undefined && options.columns.length === 0) {
     return fail("InvalidOption", "columns must not be empty")
+  }
+  if (options.returning !== undefined && options.returning.length === 0) {
+    return fail("InvalidOption", "returning must not be empty")
   }
   if (
     options.onConflict !== undefined && options.onConflict.action === "update" &&
@@ -212,15 +230,45 @@ export const insertQuery = (options: DuckdbInsertOptions): DuckdbInsertStatement
     return cellValues
   })
 
-  const params: Array<unknown> = rows.flat()
-  const table = escapeIdentifier(options.table)
-  const columnList = columns.map(escapeIdentifier).join(", ")
-  const tuples = rows.map((row) => `(${row.map(() => "?").join(", ")})`).join(", ")
-  const orPrefix = options.or === undefined ? "" : `or ${options.or} `
+  const segments: Array<Statement.Segment> = []
+  const text = (sql: string) => segments.push(Statement.literal(sql))
+  const identifier = (name: string) => segments.push(Statement.identifier(name))
+  const tuple = (row: ReadonlyArray<unknown>) => {
+    text("(")
+    row.forEach((value, index) => {
+      if (index > 0) text(", ")
+      segments.push(Statement.parameter(value))
+    })
+    text(")")
+  }
 
-  let sql = byName
-    ? `insert ${orPrefix}into ${table} by name select * from (values ${tuples}) as "values" (${columnList})`
-    : `insert ${orPrefix}into ${table} (${columnList}) values ${tuples}`
+  const orPrefix = options.or === undefined ? "" : `or ${options.or} `
+  text(`insert ${orPrefix}into `)
+  identifier(options.table)
+  if (byName) {
+    text(" by name select * from (values ")
+    rows.forEach((row, index) => {
+      if (index > 0) text(", ")
+      tuple(row)
+    })
+    text(`) as "values" (`)
+    columns.forEach((column, index) => {
+      if (index > 0) text(", ")
+      identifier(column)
+    })
+    text(")")
+  } else {
+    text(" (")
+    columns.forEach((column, index) => {
+      if (index > 0) text(", ")
+      identifier(column)
+    })
+    text(") values ")
+    rows.forEach((row, index) => {
+      if (index > 0) text(", ")
+      tuple(row)
+    })
+  }
 
   if (options.onConflict !== undefined) {
     const conflict = options.onConflict
@@ -234,25 +282,36 @@ export const insertQuery = (options: DuckdbInsertOptions): DuckdbInsertStatement
         }
       }
     }
-    sql += " on conflict"
+    text(" on conflict")
     if (conflict.columns !== undefined && conflict.columns.length > 0) {
-      sql += ` (${conflict.columns.map(escapeIdentifier).join(", ")})`
+      text(" (")
+      conflict.columns.forEach((column, index) => {
+        if (index > 0) text(", ")
+        identifier(column)
+      })
+      text(")")
     }
     if (conflict.action === "nothing") {
-      sql += " do nothing"
+      text(" do nothing")
     } else {
-      const assignments = Object.entries(conflict.set)
-      sql += ` do update set ${assignments.map(([column]) => `${escapeIdentifier(column)} = ?`).join(", ")}`
-      params.push(...assignments.map(([, value]) => value))
+      text(" do update set ")
+      Object.entries(conflict.set).forEach(([column, value], index) => {
+        if (index > 0) text(", ")
+        identifier(column)
+        text(" = ")
+        segments.push(Statement.parameter(value))
+      })
     }
   }
 
   if (options.returning !== undefined) {
-    if (options.returning.trim().length === 0) {
-      return fail("InvalidOption", "returning must not be empty")
-    }
-    sql += ` returning ${options.returning}`
+    text(" returning ")
+    options.returning.forEach((column, index) => {
+      if (index > 0) text(", ")
+      identifier(column)
+    })
   }
 
+  const [sql, params] = compiler.compile(Statement.fragment(segments), false)
   return { sql, params }
 }

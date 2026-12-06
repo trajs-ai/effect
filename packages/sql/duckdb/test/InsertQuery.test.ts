@@ -108,10 +108,25 @@ describe("DuckdbInsert.insertQuery", () => {
     )
   })
 
-  it("appends a RETURNING projection verbatim", () => {
+  it("quotes every RETURNING column as an identifier", () => {
     assert.strictEqual(
-      DuckdbInsert.insertQuery({ table: "t", values: [{ id: 1 }], returning: `"id"` }).sql,
+      DuckdbInsert.insertQuery({ table: "t", values: [{ id: 1 }], returning: ["id"] }).sql,
       `insert into "t" ("id") values (?) returning "id"`
+    )
+    assert.strictEqual(
+      DuckdbInsert.insertQuery({
+        table: "t",
+        values: [{ id: 1 }],
+        returning: ["id", `we"ird`, `a.b`]
+      }).sql,
+      `insert into "t" ("id") values (?) returning "id", "we""ird", "a"."b"`
+    )
+  })
+
+  it("rejects an empty RETURNING list", () => {
+    assert.strictEqual(
+      captureInsertError(() => DuckdbInsert.insertQuery({ table: "t", values: [{ id: 1 }], returning: [] })).reason,
+      "InvalidOption"
     )
   })
 

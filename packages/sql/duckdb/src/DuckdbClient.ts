@@ -40,6 +40,7 @@ import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
+import * as DuckdbAppender from "./DuckdbAppender.ts"
 import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
 import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
 import type { DuckdbConnectionStrategy } from "./DuckdbPool.ts"
@@ -47,6 +48,7 @@ import { serializedConnections } from "./DuckdbPool.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 import { attachStatement, type DuckdbAttachConfig } from "./internal/attach.ts"
 import { classifyError } from "./internal/classify.ts"
+import { attachCompiler, makeCompiler } from "./internal/compiler.ts"
 import { compileAndRun } from "./internal/execute.ts"
 import { acquire as acquireInstance, instanceOptions } from "./internal/instance.ts"
 
@@ -101,10 +103,35 @@ export interface DuckdbClient extends Client.Base {
    * Compiles and executes one multi-row `INSERT` through this client, returning
    * the `RETURNING` rows (an empty array without a `RETURNING` projection).
    * See `DuckdbInsert.insertQuery` for the accepted options.
+   *
+   * **Details**
+   *
+   * Identifiers are compiled with this client's compiler, so
+   * `transformQueryNames` applies to the table, the columns, the `ON CONFLICT`
+   * targets and the `RETURNING` list, exactly as it does for a template
+   * statement.
    */
   readonly insertQuery: <A extends object = Record<string, unknown>>(
     options: DuckdbInsertOptions
   ) => Effect.Effect<ReadonlyArray<A>, SqlError>
+  /**
+   * Runs `f` with a bulk appender on `table`.
+   *
+   * **Details**
+   *
+   * The client leases one connection from its `connectionStrategy` and closes
+   * the appender when `f` returns, fails or is interrupted. Inside
+   * `client.withTransaction` the appender uses the transaction's connection, so
+   * rows it appends are committed or rolled back with that transaction. Every
+   * call records a `duckdb.appender` span naming the target table.
+   *
+   * Use this instead of `DuckdbAppender.fromInstance` / `makeAppender`, which
+   * are raw-connection escape hatches that bypass transactions and tracing.
+   */
+  readonly withAppender: <A, E, R>(
+    table: string,
+    f: (appender: DuckdbAppender.DuckdbAppender) => Effect.Effect<A, E, R>
+  ) => Effect.Effect<A, E | DuckdbAppender.DuckdbAppenderError | SqlError, R>
 }
 
 /**
@@ -268,6 +295,11 @@ export const make = (
     const filename = options.filename ?? DEFAULT_FILENAME
     const instanceConfiguration = instanceOptions(options)
     const compiler = makeCompiler(options.transformQueryNames)
+    const spanAttributes = {
+      [ATTR_DB_SYSTEM_NAME]: "duckdb",
+      [ATTR_DB_NAMESPACE]: filename,
+      ...options.spanAttributes
+    }
     const transformRows = options.transformResultNames
       ? Statement.defaultTransforms(options.transformResultNames).array
       : undefined
@@ -313,20 +345,29 @@ export const make = (
       // connection, commits nothing on its own, and a failure propagates to the
       // outer level, which rolls the whole transaction back.
       transactionNesting: "join",
-      spanAttributes: Object.entries({
-        [ATTR_DB_SYSTEM_NAME]: "duckdb",
-        [ATTR_DB_NAMESPACE]: filename,
-        ...options.spanAttributes
-      }),
+      spanAttributes: Object.entries(spanAttributes),
       transformRows
     })
+
+    attachCompiler(client, compiler)
 
     return Object.assign(client, {
       [TypeId]: TypeId as TypeId,
       config: options,
       instance,
       insertQuery: <A extends object = Record<string, unknown>>(insertOptions: DuckdbInsertOptions) =>
-        compileAndRun<A>(client, "insert", () => compileInsert(insertOptions))
+        compileAndRun<A>(client, "insert", () => compileInsert(insertOptions, compiler)),
+      withAppender: <A, E, R>(
+        table: string,
+        f: (appender: DuckdbAppender.DuckdbAppender) => Effect.Effect<A, E, R>
+      ) =>
+        DuckdbAppender.withClientAppender({
+          client,
+          acquirer: provider.acquirer,
+          spanAttributes,
+          table,
+          f
+        })
     })
   })
 
@@ -389,41 +430,11 @@ export const layer = (
  *
  * **Details**
  *
- * The canonical placeholder is `?`, DuckDB's auto-incrementing positional
- * form. Every interpolated value produces exactly one `?` and one entry in the
- * bind array, so placeholders and binds line up one to one by construction.
- * `$1` and `$name` stay available in hand-written SQL, because DuckDB accepts
- * them and the compiler never rewrites literal text; Effect's template API has
- * no way to name a parameter, so `?` is the only form it emits.
- *
- * Identifiers are wrapped in `"`, embedded quotes are doubled, and every dotted
- * segment is quoted separately, so `catalog.schema.table` becomes
- * `"catalog"."schema"."table"` and the case the identifier was defined with is
- * preserved.
- *
- * The compiler borrows the `sqlite` dialect name: DuckDB accepts the same
- * `?` placeholders, `RETURNING` and `ON CONFLICT` shapes, and the shared
- * helpers (`sql.onDialect`, `sql.in`) then choose the branch that matches.
- *
- * The `?` placeholder, identifier escaping and identifier transform come from
- * `Statement.makeCompilerSqlite`; only `updateValues` differs, so this module
- * passes a DuckDB-specific hook instead of keeping a second copy of the shared
- * compiler.
+ * See the implementation in `internal/compiler` for the placeholder,
+ * identifier and `updateValues` rules.
  *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const makeCompiler = (transform?: (_: string) => string): Statement.Compiler =>
-  Statement.makeCompilerSqlite(transform, duckdbOnRecordUpdate)
-
-const duckdbOnRecordUpdate: Statement.CompilerOptions["onRecordUpdate"] = (
-  placeholders,
-  alias,
-  columns,
-  values,
-  returning
-) => [
-  `(values ${placeholders}) AS ${alias}${columns}${returning ? ` RETURNING ${returning[0]}` : ""}`,
-  returning ? values.flat().concat(returning[1]) : values.flat()
-]
+export { makeCompiler } from "./internal/compiler.ts"

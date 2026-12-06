@@ -10,10 +10,12 @@
  * @since 4.0.0
  */
 import type { DuckDBConnection } from "@duckdb/node-api"
-import { DuckdbAppender } from "@effect/sql-duckdb"
+import { DuckdbAppender, DuckdbClient } from "@effect/sql-duckdb"
 import { DuckdbAppenderError } from "@effect/sql-duckdb/DuckdbAppender"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Exit } from "effect"
+import * as Cause from "effect/Cause"
+import * as Tracer from "effect/Tracer"
 import { assertRows, withClient, withRawConnection } from "./utils.ts"
 
 const asError = (cause: unknown): DuckdbAppenderError => {
@@ -266,4 +268,83 @@ describe("DuckdbAppender", () => {
         assert.strictEqual(error.reason, "Closed")
       })
     ))
+})
+
+const recording = () => {
+  const spans: Array<Tracer.NativeSpan> = []
+  const tracer = Tracer.make({
+    span(options) {
+      const span = new Tracer.NativeSpan(options)
+      spans.push(span)
+      return span
+    }
+  })
+  return { spans, tracer }
+}
+
+describe("DuckdbClient.withAppender", () => {
+  it.effect("leases a connection from the configured strategy and releases it", () =>
+    withClient(
+      (client) =>
+        Effect.gen(function*() {
+          yield* client`create table t (id integer)`
+          yield* client.withAppender("t", (appender) =>
+            Effect.gen(function*() {
+              yield* appender.appendAll([[1], [2]])
+              yield* appender.flush
+            }))
+          // The pool has a single connection: this query only runs if the
+          // appender returned its lease.
+          assertRows(yield* client`select id from t order by id`, [{ id: 1 }, { id: 2 }])
+        }),
+      { connectionStrategy: DuckdbClient.pooledConnections(1) }
+    ))
+
+  it.effect("commits appended rows with the surrounding transaction", () =>
+    withClient((client) =>
+      Effect.gen(function*() {
+        yield* client`create table t (id integer)`
+        yield* client.withTransaction(
+          client.withAppender("t", (appender) => appender.append([1]))
+        )
+        assertRows(yield* client`select id from t`, [{ id: 1 }])
+      })
+    ))
+
+  it.effect("rolls back appended rows when the transaction fails", () =>
+    withClient((client) =>
+      Effect.gen(function*() {
+        yield* client`create table t (id integer)`
+        const exit = yield* client.withTransaction(
+          Effect.gen(function*() {
+            yield* client.withAppender("t", (appender) =>
+              Effect.gen(function*() {
+                yield* appender.appendAll([[1], [2]])
+                yield* appender.flush
+              }))
+            return yield* Effect.fail(new Error("rollback"))
+          })
+        ).pipe(Effect.exit)
+        assert.isTrue(Exit.isFailure(exit))
+        // A defect would mean the appender path threw instead of failing with
+        // the transaction, making the rollback assertion below vacuous.
+        assert.isFalse(Cause.hasDies(exit.cause), "withAppender must fail through the effect, not a defect")
+        assertRows(yield* client`select id from t`, [])
+      })
+    ))
+
+  it.effect("records an appender span naming the target table", () => {
+    const { spans, tracer } = recording()
+    return withClient((client) =>
+      Effect.gen(function*() {
+        yield* client`create table t (id integer)`
+        yield* client.withAppender("t", (appender) => appender.append([1]))
+        const span = spans.find((candidate) => candidate.name === "duckdb.appender")
+        assert.ok(span, "expected an appender span")
+        assert.strictEqual(span.attributes.get("db.system.name"), "duckdb")
+        assert.strictEqual(span.attributes.get("db.namespace"), ":memory:")
+        assert.strictEqual(span.attributes.get("db.collection.name"), "t")
+      })
+    ).pipe(Effect.withTracer(tracer))
+  })
 })

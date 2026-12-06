@@ -77,6 +77,22 @@ describe("DuckdbCopy.copyFrom", () => {
     )
   })
 
+  it.effect("applies transformQueryNames to the COPY target", () =>
+    withFileClient(
+      (client, database) =>
+        Effect.gen(function*() {
+          yield* client`create table person_rows (id integer, first_name varchar)`
+          const file = join(database.directory, "people.csv")
+          yield* Effect.promise(() => writeFile(file, "id,first_name\n1,Ada\n"))
+          yield* DuckdbCopy.copyFrom(client, { table: "PersonRows", from: file, format: "csv", header: true })
+          assertRows(
+            yield* client`select id, first_name from person_rows`,
+            [{ id: 1, first_name: "Ada" }]
+          )
+        }),
+      { transformQueryNames: (name) => name === "PersonRows" ? "person_rows" : name }
+    ))
+
   it("rejects an empty source", () => {
     assert.strictEqual(
       captureCopyError(() => DuckdbCopy.copyFromQuery({ table: "t", from: "" })).reason,

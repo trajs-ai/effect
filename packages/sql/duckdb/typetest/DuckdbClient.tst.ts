@@ -1,4 +1,5 @@
-import { DuckdbClient } from "@effect/sql-duckdb"
+import { DuckdbClient, DuckdbCopy, DuckdbInsert } from "@effect/sql-duckdb"
+import type { DuckdbAppender } from "@effect/sql-duckdb"
 import { Effect, Layer } from "effect"
 import type * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
@@ -46,6 +47,31 @@ describe("DuckdbClient", () => {
     const client = {} as DuckdbClient.DuckdbClient
     expect(client.insertQuery<{ id: number }>({ table: "t", values: [{ id: 1 }] })).type.toBe<
       Effect.Effect<ReadonlyArray<{ id: number }>, SqlError>
+    >()
+  })
+
+  it("types the write helpers and rejects a foreign client for copyFrom", () => {
+    const client = {} as DuckdbClient.DuckdbClient
+
+    expect(DuckdbCopy.copyFrom).type.not.toBeCallableWith(
+      {} as SqlClient.SqlClient,
+      { table: "t", from: "/tmp/in.csv" }
+    )
+    expect(DuckdbCopy.copyFrom(client, { table: "t", from: "/tmp/in.csv" })).type.toBe<
+      Effect.Effect<void, SqlError>
+    >()
+
+    expect(DuckdbInsert.insertQuery({ table: "t", values: [{ id: 1 }], returning: ["id"] })).type.toBe<
+      DuckdbInsert.DuckdbInsertStatement
+    >()
+    expect(DuckdbInsert.insertQuery).type.not.toBeCallableWith({
+      table: "t",
+      values: [{ id: 1 }],
+      returning: "id"
+    })
+
+    expect(client.withAppender("t", () => Effect.void)).type.toBe<
+      Effect.Effect<void, DuckdbAppender.DuckdbAppenderError | SqlError>
     >()
   })
 

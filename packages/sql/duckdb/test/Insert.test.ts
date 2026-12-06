@@ -99,10 +99,40 @@ describe("DuckdbClient.insertQuery", () => {
         const rows = yield* client.insertQuery<{ id: number }>({
           table: "people",
           values: [{ id: 7, name: "Ada" }, { id: 8, name: "Bob" }],
-          returning: `"id"`
+          returning: ["id"]
         })
         assertRows(rows, [{ id: 7 }, { id: 8 }])
       })
+    ))
+
+  it.effect("quotes RETURNING names as identifiers instead of splicing SQL", () =>
+    withClient((client) =>
+      Effect.gen(function*() {
+        yield* client`create table people (id integer, name varchar)`
+        const injection = `id"; drop table people; --`
+        const exit = yield* client.insertQuery({
+          table: "people",
+          values: [{ id: 1, name: "Ada" }],
+          returning: [injection]
+        }).pipe(Effect.exit)
+        assert.isTrue(Exit.isFailure(exit))
+        // The injection stayed inside one quoted identifier: the table survives.
+        assertRows(yield* client`select count(*)::integer as count from people`, [{ count: 0 }])
+      })
+    ))
+
+  it.effect("applies transformQueryNames to insertQuery identifiers", () =>
+    withClient(
+      (client) =>
+        Effect.gen(function*() {
+          yield* client`create table people (id integer, first_name varchar)`
+          yield* client.insertQuery({ table: "people", values: [{ id: 1, firstName: "Ada" }] })
+          assertRows(
+            yield* client`select id, first_name from people`,
+            [{ id: 1, first_name: "Ada" }]
+          )
+        }),
+      { transformQueryNames: (name) => name === "firstName" ? "first_name" : name }
     ))
 
   it.effect("encodes DATE, TIMESTAMP, DECIMAL, UUID, LIST and STRUCT parameters", () =>
