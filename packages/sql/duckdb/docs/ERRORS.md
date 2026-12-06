@@ -74,7 +74,7 @@ driver version starts adding a quoted identifier. Every other constraint kind
 | `TransactionContext Error` (aborted, nested `BEGIN`, no active transaction) | `UnknownError`        | no        | error inside `BEGIN`, `BEGIN` inside `BEGIN` |
 | `TransactionContext Error` (write conflict)                                 | `SerializationError`  | yes       | two transactions updating one row            |
 | `TransactionContext Error` (duplicate key at `COMMIT`)                      | `UniqueViolation`     | no        | optimistic conflict that violates a key      |
-| `Connection Error` (same file, different configuration)                     | `UnknownError`        | no        | second `fromCache` with other options        |
+| `Connection Error` (same file, different configuration)                     | `UnknownError`        | no        | second client for the file with other options        |
 | `INTERRUPT Error`                                                           | `UnknownError`        | no        | `connection.interrupt()` during a query      |
 | `Resource In Use Error`                                                     | `UnknownError`        | no        | undrained stream, attaching one file twice   |
 | `IO Error`                                                                  | `ConnectionError`     | yes       | `COPY` into a missing directory              |
@@ -111,16 +111,17 @@ it before starting a new query`.
 
 A category the classifier has never seen also degrades to `UnknownError`
 instead of throwing: the raw message is preserved on the cause and the
-category is kept in `cause.category`. `test/DuckdbError.test.ts`
-pins that with a synthetic `Frobnicator Error`.
+category is kept in `cause.category`. `test/Errors.test.ts` pins that with a
+synthetic `Frobnicator Error`.
 
 ### Upstream limitation
 
 `@duckdb/node-api` 2.0.1 exposes no `errorType`, `code` or `errno`, so
 classification has to parse `Error.message`. Until the driver adds structured
 fields, this package deliberately does not guess at one and keeps the text
-contract above; the upstream tracking proposal lives on the TRAJS-20 issue
-rather than in this package.
+contract above. A future driver version with structured fields should replace
+the parser in `src/internal/errorMessage.ts`; the public `SqlError` shape does
+not have to change.
 
 If you need to distinguish them, read the category from the cause:
 
@@ -171,11 +172,10 @@ not part of the default message.
 
 ## Tests
 
-- `test/DuckdbError.test.ts` — every category, the parser,
-  retryability, unknown-category preservation, redaction and truncation.
-- `test/PublicErrorSurface.test.ts` — the message parser and the tagged cause
-  stay internal instead of leaking into the barrel.
-- `test/ErrorClassification.test.ts` — real in-memory and
-  file-backed failures for every category 2.0.1 can raise portably, including
-  `SAVEPOINT`, aborted transactions, write conflicts, read-only writes,
-  undrained streams and `interrupt()`.
+`test/Errors.test.ts` covers this document end to end: every category, the
+parser, retryability, unknown-category preservation, redaction and truncation,
+plus real in-memory and file-backed failures for the categories 2.0.1 can raise
+portably, including `SAVEPOINT`, aborted transactions, write conflicts,
+read-only writes, undrained streams and `interrupt()`. The parser and the
+tagged cause are imported through their internal module paths, which keeps the
+public surface limited to `SqlError` / `SqlErrorReason`.

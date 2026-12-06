@@ -7,16 +7,16 @@ encoding rules, how a parameter's type is found, duplicate column names, the
 `@duckdb/node-api@2.0.1-r.1` / DuckDB `2.0.1`.
 
 Every row below was verified against the pinned engine and client in
-`test/TypeCodec.test.ts` (write → read) and
-`test/DuckdbTypeCodec.test.ts` (encoding and decoding tables). The driver facts
-come from the [Node.js Neo client documentation](https://duckdb.org/docs/2.0/clients/node_neo/overview)
-and the project's DuckDB 2.0 type panorama (§5) and behavior record.
+`test/Types.test.ts` (write → read, plus the encoding and decoding tables). The
+driver facts come from the
+[Node.js Neo client documentation](https://duckdb.org/docs/2.0/clients/node_neo/overview).
 
 ## Quick start
 
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
 import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
 
 const program = Effect.gen(function*() {
   const sql = yield* DuckdbClient.make({ filename: ":memory:" })
@@ -24,7 +24,7 @@ const program = Effect.gen(function*() {
   yield* sql`insert into events values (${1}, ${new Date()}, ${new Uint8Array([1, 2])})`
   const rows = yield* sql`select * from events`
   return rows
-})
+}).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
 ```
 
 `Date` is bound as `TIMESTAMP` here because the target column fixes the
@@ -51,7 +51,7 @@ const program = Effect.gen(function*() {
     resultRepresentation: "json"
   })
   // read rows with the JSON-safe representation
-})
+}).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
 ```
 
 ### Type matrix
@@ -100,7 +100,7 @@ Notes that the table cannot show:
 - `@effect/sql`'s `SqlClient.SafeIntegers` option is ignored. The Neo client
   always returns `BIGINT` / `HUGEINT` / `UBIGINT` / `UHUGEINT` as `bigint` in
   `js` and `raw`, and as an exact decimal string in `json`; there is no
-  number-returning mode. `test/TypeCodec.test.ts` pins
+  number-returning mode. `test/Types.test.ts` pins
   `select 100::bigint` to `100n` even with `SafeIntegers` provided as `true`.
 
 ## Encoding rules
@@ -185,7 +185,7 @@ All three readers apply the same names, so `select 1 as a, 2 as a` yields
 `{ a: 1, "a:1": 2 }` in `js`, `json` and `raw`. A column literally named
 `a:1` can still collide with the generated name; that is DuckDB's own rule and
 the package does not invent a second one. `@effect/sql-duckdb` does not
-re-implement the rule; `test/TypeCodec.test.ts` pins the driver's
+re-implement the rule; `test/Types.test.ts` pins the driver's
 `deduplicatedColumnNames()` output and the row keys all three readers produce.
 
 ## `SqlSchema` / `SqlModel`
@@ -215,8 +215,8 @@ only accepts `null` on the way back; give the column a real type with a
 - **`MAP` / `UNION` binding.** The Neo client's own docs list `MAP`/`UNION`
   bind and Appender support as incomplete. On 2.0.1 the prepared-parameter path
   this package uses does bind `DuckDBMapValue` / `DuckDBUnionValue` correctly,
-  and `test/TypeCodec.test.ts` pins that behavior. The Appender
-  covers `MAP` (`test/Appender.test.ts`); a `UNION` Appender column
+  and `test/Types.test.ts` pins that behavior. The Appender
+  covers `MAP` (`test/Writes.test.ts`); a `UNION` Appender column
   is not verified, so write one through a prepared statement instead.
 - **`VARIANT` encoding is scalar-only.** Nested VARIANT containers decode, but
   encoding an object or array requires a scalar form; JSON text can be stored

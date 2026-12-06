@@ -238,17 +238,13 @@ but have no complete stored DDL on 2.0.1. Add them when a consumer needs them.
 
 `test/Migrator.test.ts` covers this document end to end:
 
-| Contract                                       | Case                                                           |
-| ---------------------------------------------- | -------------------------------------------------------------- |
-| ordered apply, records with default timestamp  | `applies pending migrations in order and records them`         |
-| idempotent rerun                               | `is idempotent: ...`                                           |
-| numeric id ordering                            | `compares migration ids numerically, not lexically`            |
-| whole-batch rollback on failure                | `rolls the whole batch back when a migration fails`            |
-| duplicate ids rejected before touching the db  | `rejects duplicate migration ids before touching the database` |
-| file database and a new client sees the rows   | `runs on a file database and a new client sees ...`            |
-| empty loader                                   | `fails an empty migration set without touching anything`       |
-| concurrent run is retryable, no partial state  | `a concurrent run on the same file fails retryably ...`        |
-| dump sections and migration rows               | `dumps schemas, tables, views, indexes, sequences ...`         |
-| mixed-case identifiers and a custom table name | `schema dump keeps mixed-case identifiers ...`                 |
-| dump replays into an empty database            | `the generated dump replays into an empty database`            |
-| `layer` applies during construction            | `layer runs the migrations during layer construction`          |
+| Contract | Case |
+| --- | --- |
+| ordered apply, records with the default timestamp, idempotent rerun | `applies pending migrations in numeric order and is idempotent` |
+| whole-batch rollback and duplicate ids rejected before touching the database | `rolls the whole batch back and rejects duplicate ids before touching the database` |
+| dump sections, mixed-case identifiers and replay into an empty database | `dumps schemas, tables, views, indexes, sequences and migration rows that replay` |
+| `layer` applies during construction | `layer runs the migrations during layer construction` |
+
+The concurrency and locking section describes DuckDB's engine behavior; the
+package suite runs one migrator at a time and does not pin a multi-process
+race.
