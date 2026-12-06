@@ -122,7 +122,6 @@ describe("DuckdbClient module split", () => {
       "DuckdbClient=DuckdbClient",
       "DuckdbConnection=DuckdbConnection",
       "DuckdbCopy=DuckdbCopy",
-      "DuckdbError=DuckdbError",
       "DuckdbInsert=DuckdbInsert",
       "DuckdbMigrator=DuckdbMigrator",
       "DuckdbPool=DuckdbPool",

@@ -25,7 +25,7 @@
  *
  * @since 4.0.0
  */
-import type { DuckdbClient, DuckdbError } from "@effect/sql-duckdb"
+import type { DuckdbClient } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
 import { Effect, Fiber, Option, Schedule } from "effect"
 import {
@@ -37,6 +37,7 @@ import {
   rawExec,
   rawInstance,
   rawQuery,
+  sqlErrorCauseCategory,
   sqlErrorCauseMessage,
   withClient
 } from "./utils.ts"
@@ -314,7 +315,7 @@ it.live("cancels a running remote query through quack_cancel on a second connect
 
     const error = yield* Fiber.join(running).pipe(Effect.flip)
     assertSqlError(error, { reason: "UnknownError", retryable: false })
-    assert.strictEqual((error.reason.cause as DuckdbError.DuckdbError).category, "INTERRUPT")
+    assert.strictEqual(sqlErrorCauseCategory(error), "INTERRUPT")
     assert.include(sqlErrorCauseMessage(error), "query was cancelled")
 
     // Cancellation can leave the remote transaction aborted; ROLLBACK is the

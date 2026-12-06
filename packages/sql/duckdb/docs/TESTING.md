@@ -306,10 +306,10 @@ not worth the maintenance cost today.
 
 `sanitizeSql` masks string literals and truncates for logs. TRAJS-14 committed
 it red as a demonstration: the test failed on an assertion (not on a missing
-module) while the function returned its input. TRAJS-8 moved the implementation
-to `src/DuckdbError.ts` because classification needs it before a message
-reaches a log line; `test/utils.ts` now re-exports it so fixtures and the
-driver cannot drift.
+module) while the function returned its input. The implementation lives in
+`src/internal/errorMessage.ts` because classification needs it before a message
+reaches a log line; `test/utils.ts` re-exports it so fixtures and the driver
+cannot drift.
 
 ## Fault matrix
 
@@ -472,9 +472,10 @@ it.effect("classifies a duplicate key as a constraint failure", () =>
   ))
 ```
 
-TRAJS-8 made this green. The full category table and the reason shape are in
-`docs/ERRORS.md`; `DuckdbError.parseMessage` and `DuckdbError.classifyError` are the
-two entry points to test against.
+The full category table and the reason shape are in `docs/ERRORS.md`; the
+internal `parseMessage` (`src/internal/errorMessage.ts`) and `classifyError`
+(`src/internal/classify.ts`) are the two entry points to test against. Both are
+internal: the package publishes `SqlError` / `SqlErrorReason` only.
 
 ## Templates
 
