@@ -38,7 +38,7 @@ import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
 import type { SqlError } from "effect/sql/SqlError"
 import { makeConnection } from "./internal/connection.ts"
 import type { DuckdbConnection } from "./internal/connection.ts"
-import type { DuckdbResultRepresentation } from "./internal/representation.ts"
+import type { DuckdbResultRepresentation } from "./internal/representations.ts"
 
 /**
  * The connection leasing and transaction-recovery facilities a DuckDB client
