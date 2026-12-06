@@ -18,9 +18,11 @@
  *   by its finalizer, which first interrupts the engine and waits for any
  *   in-flight fetch, or the connection stays busy with `Resource In Use`.
  *
- * The connection records whether a transaction is open from the SQL it runs, so
- * the pool can answer the client's `isTransaction`. DuckDB has no savepoints,
- * so nested transactions join the open one instead of nesting.
+ * The connection does not track transaction state: DuckDB exposes no query for
+ * it, so the driver never guesses from the SQL text. A transaction is owned by
+ * the Effect wrapper that opened it; a raw `BEGIN` is the caller's to close.
+ * DuckDB has no savepoints, so nested transactions join the open one instead
+ * of nesting.
  *
  * @stability unstable
  * @since 4.0.0
@@ -40,15 +42,20 @@ import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
 import { extractStatements } from "./internal/statements.ts"
 
 /**
- * A `SqlConnection` that also reports whether a transaction is currently open.
+ * A connection opened from a `DuckDBInstance`.
+ *
+ * **Details**
+ *
+ * DuckDB has no API that reports whether a transaction is open, so this driver
+ * adds no members to the generic `SqlConnection` contract: the Effect wrapper
+ * that issued `BEGIN` owns the transaction, and the connection itself stays
+ * unaware of it.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export interface DuckdbConnection extends Connection {
-  readonly isTransaction: () => boolean
-}
+export type DuckdbConnection = Connection
 
 /**
  * Opens one native connection and adapts it to the `SqlConnection` contract.
@@ -77,7 +84,6 @@ export const makeConnection = (
       }),
       (connection) => Effect.sync(() => connection.disconnectSync())
     )
-    const state = { inTransaction: false }
 
     const readRows = (
       reader: Duckdb.DuckDBResultReader,
@@ -121,7 +127,7 @@ export const makeConnection = (
         async () => raw.runAndReadAll(sql, params.length === 0 ? undefined : await encodeParameters(raw, sql, params)),
         message,
         operation
-      ).pipe(Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))))
+      )
 
     /**
      * Executes one statement, preparing it once when parameters are present.
@@ -153,7 +159,7 @@ export const makeConnection = (
             : runUnprepared
           return withInterrupt(raw, execute, message, operation)
         }
-      ).pipe(Effect.tap(() => Effect.sync(() => applyTransactionState(state, sql))))
+      )
 
     const run = (sql: string, params: ReadonlyArray<unknown>) =>
       runSingle(
@@ -187,7 +193,6 @@ export const makeConnection = (
       )
 
     return identity<DuckdbConnection>({
-      isTransaction: () => state.inTransaction,
       execute(sql, params, transformRows) {
         return Effect.map(run(sql, params), (reader) => readRows(reader, transformRows))
       },
@@ -505,25 +510,4 @@ const encodeParameters = async (
       throw cause
     }
   })
-}
-
-const transactionCommand = (sql: string): "begin" | "end" | undefined => {
-  const normalized = sql.trimStart().toUpperCase()
-  if (normalized.startsWith("BEGIN") || normalized.startsWith("START TRANSACTION")) {
-    return "begin"
-  }
-  if (normalized.startsWith("COMMIT") || normalized.startsWith("END") || normalized.startsWith("ABORT")) {
-    return "end"
-  }
-  if (normalized.startsWith("ROLLBACK") && !normalized.startsWith("ROLLBACK TO")) {
-    return "end"
-  }
-  return undefined
-}
-
-const applyTransactionState = (state: { inTransaction: boolean }, sql: string) => {
-  const command = transactionCommand(sql)
-  if (command !== undefined) {
-    state.inTransaction = command === "begin"
-  }
 }

@@ -328,4 +328,24 @@ describe("multi-statement semantics", () => {
         assert.deepStrictEqual(yield* client`select id from tx order by id`, [{ id: 1 }, { id: 2 }])
       })
     ))
+
+  it.effect("a script that commits leaves the connection outside its transaction", () =>
+    withFileClient((client, database) =>
+      Effect.gen(function*() {
+        yield* client`create table tx (id integer)`
+
+        // The script opens and commits its own transaction. The connection it
+        // was leased to must not be treated as still inside one.
+        yield* client.unsafe("BEGIN; insert into tx values (1); COMMIT").unprepared
+
+        const reader = yield* DuckdbClient.make({ filename: database.filename }).pipe(
+          Effect.provide(Reactivity.layer)
+        )
+        assert.deepStrictEqual(yield* reader`select id from tx`, [{ id: 1 }])
+
+        // Reuse starts a new top-level transaction normally.
+        yield* client.withTransaction(client`insert into tx values (2)`)
+        assert.deepStrictEqual(yield* client`select id from tx order by id`, [{ id: 1 }, { id: 2 }])
+      })
+    ))
 })
