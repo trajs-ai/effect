@@ -12,8 +12,8 @@
  * - {@link encodeValue} accepts the JavaScript shape documented in `docs/TYPES.md`
  *   and validates it against the target `DuckDBType`, producing a
  *   `DuckDBValue` that the driver can bind.
- * - {@link decodeValue} converts a raw `DuckDBValue` to the same JavaScript
- *   shape `getRowObjectsJS` produces.
+ * - the driver's reader converts every `DuckDBValue` to the JavaScript shape
+ *   `getRowObjectsJS` produces.
  *
  * DuckDB's duplicate-column rule (`a` / `a:1`) is not re-implemented here: the
  * driver owns it in `DuckDBResultReader.deduplicatedColumnNames()`.
@@ -31,14 +31,7 @@
 import * as Duckdb from "@duckdb/node-api"
 import * as Data from "effect/Data"
 
-/**
- * How a query result is materialized into row objects.
- *
- * @stability unstable
- * @category models
- * @since 4.0.0
- */
-export type DuckdbResultRepresentation = "js" | "json" | "raw"
+import { inferValueType } from "./internal/valueCodec.ts"
 
 /**
  * Failure raised while encoding a parameter or decoding a result value.
@@ -425,42 +418,4 @@ export const encodeValue = (value: unknown, type?: Duckdb.DuckDBType): Duckdb.Du
     })
   }
   return encodeTyped(value, type)
-}
-
-/**
- * Converts a raw `@duckdb/node-api` value into its JavaScript representation
- * for a DuckDB type, matching `getRowObjectsJS`.
- *
- * @stability unstable
- * @category constructors
- * @since 4.0.0
- */
-export const decodeValue = (value: Duckdb.DuckDBValue, type: Duckdb.DuckDBType): unknown => {
-  if (value === null || value === undefined) return null
-  return Duckdb.JSDuckDBValueConverter(value, type, Duckdb.JSDuckDBValueConverter)
-}
-
-/**
- * Infers the DuckDB type of a JavaScript scalar, for the cases where the
- * driver can infer a parameter type on its own. Returns `undefined` for
- * values that need an explicit type: `Date`, arrays, plain objects and
- * `Uint8Array`.
- *
- * @stability unstable
- * @category constructors
- * @since 4.0.0
- */
-export const inferValueType = (value: unknown): Duckdb.DuckDBType | undefined => {
-  switch (typeof value) {
-    case "boolean":
-      return Duckdb.BOOLEAN
-    case "string":
-      return Duckdb.VARCHAR
-    case "bigint":
-      return Duckdb.HUGEINT
-    case "number":
-      return Number.isSafeInteger(value) ? Duckdb.INTEGER : Duckdb.DOUBLE
-    default:
-      return undefined
-  }
 }

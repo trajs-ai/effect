@@ -21,6 +21,7 @@
 import type { DuckdbClient } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
+import type { DuckdbAttachConfig } from "../src/internal/attach.ts"
 import {
   assertRows,
   assertSqlError,
@@ -42,7 +43,7 @@ const setupRemoteTable = [
 const tlsAttach = (
   server: QuackServer,
   extra: Record<string, string | number | boolean> = {}
-): DuckdbClient.DuckdbAttachConfig => ({
+): DuckdbAttachConfig => ({
   alias: "remote",
   url: server.uri,
   type: "quack",

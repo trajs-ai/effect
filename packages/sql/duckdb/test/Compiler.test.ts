@@ -1,5 +1,5 @@
 /**
- * Unit coverage for `DuckdbClient.makeCompiler`.
+ * Unit coverage for `makeCompiler`.
  *
  * **Details**
  *
@@ -19,9 +19,10 @@ import { DuckdbClient } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Statement from "effect/sql/Statement"
+import { makeCompiler } from "../src/internal/compiler.ts"
 import { assertCompiled } from "./utils.ts"
 
-const make = (compiler = DuckdbClient.makeCompiler()) => Statement.make(Effect.void as never, compiler, [], undefined)
+const make = (compiler = makeCompiler()) => Statement.make(Effect.void as never, compiler, [], undefined)
 
 const sql = make()
 
@@ -67,7 +68,7 @@ it.effect("quotes identifiers, preserves case and splits dotted names", () =>
 
 it.effect("applies and bypasses the identifier transform", () =>
   Effect.sync(() => {
-    const transformed = make(DuckdbClient.makeCompiler((name) => `t_${name}`))
+    const transformed = make(makeCompiler((name) => `t_${name}`))
     const statement = transformed`select ${transformed("name")}`
     assert.deepStrictEqual(statement.compile(), ["select \"t_name\"", []])
     assert.deepStrictEqual(statement.compile(true), ["select \"name\"", []])

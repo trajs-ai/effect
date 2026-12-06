@@ -6,6 +6,7 @@ import type * as Scope from "effect/Scope"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql/SqlError"
 import { describe, expect, it } from "tstyche"
+import type { DuckdbAttachConfig } from "../src/internal/attach.ts"
 
 const program = Effect.service(DuckdbClient.DuckdbClient).pipe(Effect.asVoid)
 const sqlClient = Layer.succeed(SqlClient.SqlClient, {} as SqlClient.SqlClient)
@@ -75,7 +76,7 @@ describe("DuckdbClient", () => {
     >()
   })
 
-  it("types the attach configuration and its statement builder", () => {
+  it("types the attach configuration", () => {
     const config: DuckdbClient.DuckdbClientConfig = {
       attach: [{
         alias: "remote",
@@ -84,7 +85,6 @@ describe("DuckdbClient", () => {
         options: { token: "secret", read_only: true }
       }]
     }
-    expect(config.attach).type.toBe<ReadonlyArray<DuckdbClient.DuckdbAttachConfig> | undefined>()
-    expect(DuckdbClient.attachStatement).type.toBe<(config: DuckdbClient.DuckdbAttachConfig) => string>()
+    expect(config.attach).type.toBe<ReadonlyArray<DuckdbAttachConfig> | undefined>()
   })
 })

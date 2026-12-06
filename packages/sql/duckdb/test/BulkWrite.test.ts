@@ -13,15 +13,15 @@
  * @since 4.0.0
  */
 import type { DuckDBConnection } from "@duckdb/node-api"
-import { DuckdbAppender } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
+import * as Appender from "../src/internal/appender.ts"
 import { withRawConnection } from "./utils.ts"
 
 const ROWS = 100_000
 
 const appendRows = Effect.fnUntraced(function*(connection: DuckDBConnection) {
-  const appender = yield* DuckdbAppender.makeAppender(connection, "append_target")
+  const appender = yield* Appender.makeAppender(connection, "append_target")
   for (let row = 0; row < ROWS; row++) {
     yield* appender.append([row, `name-${row}`, row * 1.5, row % 2 === 0])
   }

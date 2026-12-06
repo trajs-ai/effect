@@ -10,12 +10,14 @@
  * @since 4.0.0
  */
 import type { DuckDBConnection } from "@duckdb/node-api"
-import { DuckdbAppender, DuckdbClient } from "@effect/sql-duckdb"
+import { DuckdbClient, DuckdbPool } from "@effect/sql-duckdb"
+import type { DuckdbAppender } from "@effect/sql-duckdb/DuckdbAppender"
 import { DuckdbAppenderError } from "@effect/sql-duckdb/DuckdbAppender"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit } from "effect"
 import * as Cause from "effect/Cause"
 import * as Tracer from "effect/Tracer"
+import * as Appender from "../src/internal/appender.ts"
 import { assertRows, withClient, withRawConnection } from "./utils.ts"
 
 const asError = (cause: unknown): DuckdbAppenderError => {
@@ -53,7 +55,7 @@ describe("DuckdbAppender", () => {
           bits bit,
           span interval
         )`
-        const appender = yield* DuckdbAppender.fromInstance(client.instance, "all_types")
+        const appender = yield* Appender.fromInstance(client.instance, "all_types")
         assert.strictEqual(appender.columnCount, 20)
         yield* appender.append([
           true,
@@ -132,7 +134,7 @@ describe("DuckdbAppender", () => {
     withClient((client) =>
       Effect.gen(function*() {
         yield* client`create table t (id integer)`
-        const appender = yield* DuckdbAppender.fromInstance(client.instance, "t")
+        const appender = yield* Appender.fromInstance(client.instance, "t")
         yield* appender.append([1])
         yield* appender.append([2])
         assert.strictEqual(appender.pendingRows(), 2)
@@ -149,7 +151,7 @@ describe("DuckdbAppender", () => {
         yield* client`create table t (id integer)`
         yield* Effect.scoped(
           Effect.gen(function*() {
-            const appender = yield* DuckdbAppender.fromInstance(client.instance, "t")
+            const appender = yield* Appender.fromInstance(client.instance, "t")
             yield* appender.append([1])
             yield* appender.append([2])
           })
@@ -162,7 +164,7 @@ describe("DuckdbAppender", () => {
     withClient((client) =>
       Effect.gen(function*() {
         yield* client`create table t (id integer, label varchar default 'default')`
-        const appender = yield* DuckdbAppender.fromInstance(client.instance, "t")
+        const appender = yield* Appender.fromInstance(client.instance, "t")
         yield* appender.append([1, undefined])
         yield* appender.append([2, null])
         yield* appender.flush
@@ -177,7 +179,7 @@ describe("DuckdbAppender", () => {
     withClient((client) =>
       Effect.gen(function*() {
         yield* client`create table t (id integer, name varchar)`
-        const appender = yield* DuckdbAppender.fromInstance(client.instance, "t")
+        const appender = yield* Appender.fromInstance(client.instance, "t")
         yield* appender.append([1, "Ada"])
         const error = yield* appender.append([2]).pipe(Effect.flip)
         assert.strictEqual(asError(error).reason, "ColumnCount")
@@ -194,7 +196,7 @@ describe("DuckdbAppender", () => {
         yield* Effect.promise(() => connection.run(`create table t (id integer)`))
         yield* Effect.promise(() => connection.run(`create table big as select range as id from range(100000)`))
         const result = yield* Effect.promise(() => connection.stream("select * from big"))
-        const appender = yield* DuckdbAppender.makeAppender(connection, "t")
+        const appender = yield* Appender.makeAppender(connection, "t")
         yield* appender.append([1])
         yield* appender.append([2])
         assert.strictEqual(appender.pendingRows(), 2)
@@ -217,7 +219,7 @@ describe("DuckdbAppender", () => {
     withRawConnection((connection) =>
       Effect.gen(function*() {
         yield* Effect.promise(() => connection.run(`create table t (id integer)`))
-        const appender = yield* DuckdbAppender.makeAppender(connection, "t")
+        const appender = yield* Appender.makeAppender(connection, "t")
         yield* appender.append([1])
         const error = asError(yield* appender.append(["not an integer"]).pipe(Effect.flip))
         assert.strictEqual(error.reason, "InvalidValue")
@@ -235,7 +237,7 @@ describe("DuckdbAppender", () => {
     withClient((client) =>
       Effect.gen(function*() {
         yield* client`create table t (id integer)`
-        const appender = yield* DuckdbAppender.fromInstance(client.instance, "t")
+        const appender = yield* Appender.fromInstance(client.instance, "t")
         const appended = yield* appender.appendAll([[1], [2], [3]])
         assert.strictEqual(appended, 3)
         yield* appender.flush
@@ -247,7 +249,7 @@ describe("DuckdbAppender", () => {
     withRawConnection((connection) =>
       Effect.gen(function*() {
         yield* Effect.promise(() => connection.run(`create table t (id integer)`))
-        const appender = yield* DuckdbAppender.makeAppender(connection, "t")
+        const appender = yield* Appender.makeAppender(connection, "t")
         yield* appender.close
         yield* appender.close
         const error = asError(yield* appender.append([1]).pipe(Effect.flip))
@@ -259,8 +261,8 @@ describe("DuckdbAppender", () => {
     withRawConnection((connection) =>
       Effect.gen(function*() {
         yield* Effect.promise(() => connection.run(`create table t (id integer)`))
-        let captured: DuckdbAppender.DuckdbAppender | undefined
-        yield* DuckdbAppender.withAppender(connection, "t", (appender) =>
+        let captured: DuckdbAppender | undefined
+        yield* Appender.withAppender(connection, "t", (appender) =>
           Effect.sync(() => {
             captured = appender
           }))
@@ -297,7 +299,7 @@ describe("DuckdbClient.withAppender", () => {
           // appender returned its lease.
           assertRows(yield* client`select id from t order by id`, [{ id: 1 }, { id: 2 }])
         }),
-      { connectionStrategy: DuckdbClient.pooledConnections(1) }
+      { connectionStrategy: DuckdbPool.pooledConnections(1) }
     ))
 
   it.effect("commits appended rows with the surrounding transaction", () =>

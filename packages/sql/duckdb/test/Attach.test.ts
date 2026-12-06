@@ -17,12 +17,13 @@
  *
  * @since 4.0.0
  */
-import { DuckdbClient } from "@effect/sql-duckdb"
+import { DuckdbClient, DuckdbPool } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import type { DuckdbAttachConfig, DuckdbAttachType } from "../src/internal/attach.ts"
 import { assertRows, assertSqlError, tempDatabase, withClient, withRawFileConnection } from "./utils.ts"
 
 const seedDuckdbFile = (
@@ -147,7 +148,7 @@ it.effect("makes an attached catalog visible on every pooled connection", () =>
           assert.deepStrictEqual(counts, [[{ count: 3n }], [{ count: 3n }]])
         }),
       {
-        connectionStrategy: DuckdbClient.pooledConnections(2),
+        connectionStrategy: DuckdbPool.pooledConnections(2),
         attach: [{ alias: "other", url: other.filename, type: "duckdb" }]
       }
     )
@@ -167,10 +168,10 @@ it.effect("reports an attach failure before the client becomes usable", () =>
 
 it.effect("reports an invalid attach configuration on the typed error channel", () =>
   Effect.gen(function*() {
-    const invalid: ReadonlyArray<DuckdbClient.DuckdbAttachConfig> = [
+    const invalid: ReadonlyArray<DuckdbAttachConfig> = [
       { alias: "", url: "unused.duckdb" },
       { alias: "db", url: "" },
-      { alias: "db", url: "unused.duckdb", type: "unknown" as DuckdbClient.DuckdbAttachType },
+      { alias: "db", url: "unused.duckdb", type: "unknown" as DuckdbAttachType },
       { alias: "db", url: "unused.duckdb", options: { "not an option": true } },
       { alias: "db", url: "unused.duckdb", options: { key: {} as never } }
     ]

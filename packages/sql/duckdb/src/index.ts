@@ -21,12 +21,6 @@ export * as DuckdbClient from "./DuckdbClient.ts"
  * @stability unstable
  * @since 4.0.0
  */
-export * as DuckdbConnection from "./DuckdbConnection.ts"
-
-/**
- * @stability unstable
- * @since 4.0.0
- */
 export * as DuckdbCopy from "./DuckdbCopy.ts"
 
 /**

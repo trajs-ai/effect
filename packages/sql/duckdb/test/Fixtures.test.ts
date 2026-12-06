@@ -15,6 +15,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Statement from "effect/sql/Statement"
 import { stat } from "node:fs/promises"
+import { makeCompiler } from "../src/internal/compiler.ts"
 import {
   assertColumnTypes,
   assertCompiled,
@@ -36,7 +37,7 @@ const exists = (path: string): Effect.Effect<boolean> => Effect.promise(() => st
 
 // The compiler-only statement constructor lets a unit test compile SQL without
 // opening a database.
-const compiler = DuckdbClient.makeCompiler()
+const compiler = makeCompiler()
 const sql = Statement.make(Effect.void as never, compiler, [], undefined)
 
 describe("fixtures", () => {

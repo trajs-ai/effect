@@ -4,11 +4,11 @@
  * @since 4.0.0
  */
 import { DuckdbCopy } from "@effect/sql-duckdb"
-import { DuckdbCopyError } from "@effect/sql-duckdb/DuckdbCopy"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { copyFromQuery, DuckdbCopyError } from "../src/internal/copy.ts"
 import { assertRows, withFileClient } from "./utils.ts"
 
 const captureCopyError = (f: () => unknown): DuckdbCopyError => {
@@ -72,7 +72,7 @@ describe("DuckdbCopy.copyFrom", () => {
 
   it("quotes a dotted table name per segment", () => {
     assert.strictEqual(
-      DuckdbCopy.copyFromQuery({ table: "main.people", from: "/tmp/in.csv", format: "csv" }).sql,
+      copyFromQuery({ table: "main.people", from: "/tmp/in.csv", format: "csv" }).sql,
       `copy "main"."people" from ? (format csv)`
     )
   })
@@ -95,7 +95,7 @@ describe("DuckdbCopy.copyFrom", () => {
 
   it("rejects an empty source", () => {
     assert.strictEqual(
-      captureCopyError(() => DuckdbCopy.copyFromQuery({ table: "t", from: "" })).reason,
+      captureCopyError(() => copyFromQuery({ table: "t", from: "" })).reason,
       "EmptySource"
     )
   })
@@ -103,7 +103,7 @@ describe("DuckdbCopy.copyFrom", () => {
   it("rejects an option key that is not a plain identifier", () => {
     assert.strictEqual(
       captureCopyError(() =>
-        DuckdbCopy.copyFromQuery({
+        copyFromQuery({
           table: "t",
           from: "/tmp/in.csv",
           options: { "delim; drop table t; --": ";" }
@@ -115,7 +115,7 @@ describe("DuckdbCopy.copyFrom", () => {
 
   it("rejects an unknown format", () => {
     assert.strictEqual(
-      captureCopyError(() => DuckdbCopy.copyFromQuery({ table: "t", from: "/tmp/in.csv", format: "exe" as never }))
+      captureCopyError(() => copyFromQuery({ table: "t", from: "/tmp/in.csv", format: "exe" as never }))
         .reason,
       "InvalidFormat"
     )

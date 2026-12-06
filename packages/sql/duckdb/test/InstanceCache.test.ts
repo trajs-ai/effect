@@ -11,8 +11,8 @@
  *
  * @since 4.0.0
  */
-import { instanceOptions } from "@effect/sql-duckdb/internal/instance"
 import { assert, describe, it } from "@effect/vitest"
+import { instanceOptions } from "../src/internal/instance.ts"
 
 describe("instanceOptions", () => {
   it("keeps user options that have no typed shortcut", () => {

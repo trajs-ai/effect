@@ -23,7 +23,6 @@
  */
 import * as Data from "effect/Data"
 import * as Statement from "effect/sql/Statement"
-import { quoteIdentifier, quoteString } from "./internal/sql.ts"
 
 /**
  * Conflict handling for {@link insertQuery}.
@@ -32,7 +31,7 @@ import { quoteIdentifier, quoteString } from "./internal/sql.ts"
  * @category models
  * @since 4.0.0
  */
-export type DuckdbInsertConflict =
+type DuckdbInsertConflict =
   | {
     readonly action: "nothing"
     readonly columns?: ReadonlyArray<string> | undefined
@@ -103,6 +102,12 @@ export interface DuckdbInsertStatement {
 /**
  * Failure raised while compiling an `INSERT` helper.
  *
+ * **Details**
+ *
+ * `DuckdbInsert.insertQuery` throws it before any SQL reaches the engine;
+ * `DuckdbClient.insertQuery` wraps the same failure in a `SqlError` on the
+ * effect's error channel.
+ *
  * @stability unstable
  * @category errors
  * @since 4.0.0
@@ -124,24 +129,6 @@ const fail = (
 ): never => {
   throw new DuckdbInsertError({ message: `DuckdbInsert: ${message}`, reason })
 }
-
-/**
- * Escapes a DuckDB identifier, quoting every dotted segment.
- *
- * @stability unstable
- * @category utilities
- * @since 4.0.0
- */
-export const escapeIdentifier = quoteIdentifier
-
-/**
- * Escapes a DuckDB string literal.
- *
- * @stability unstable
- * @category utilities
- * @since 4.0.0
- */
-export const escapeString = quoteString
 
 const distinctColumns = (values: ReadonlyArray<Record<string, unknown>>): Array<string> => {
   const columns: Array<string> = []

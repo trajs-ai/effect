@@ -12,8 +12,9 @@ import * as Duckdb from "@duckdb/node-api"
 import { DuckdbTypeCodec } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { inferValueType } from "../src/internal/valueCodec.ts"
 
-const { DuckdbCodecError, decodeValue, encodeValue, inferValueType } = DuckdbTypeCodec
+const { DuckdbCodecError, encodeValue } = DuckdbTypeCodec
 
 const assertCodecError = (
   evaluate: () => unknown,
@@ -269,81 +270,6 @@ describe("DuckdbTypeCodec", () => {
     Effect.sync(() => {
       for (const testCase of invalidEncodeCases) {
         assertCodecError(() => encodeValue(testCase.value, testCase.type), testCase.reason)
-      }
-    }))
-
-  it.effect("decodes raw DuckDB values into the JavaScript representation", () =>
-    Effect.sync(() => {
-      assert.isNull(decodeValue(null, Duckdb.INTEGER))
-      assert.strictEqual(decodeValue(true, Duckdb.BOOLEAN), true)
-      assert.strictEqual(decodeValue(4n, Duckdb.BIGINT), 4n)
-      assert.strictEqual(decodeValue(5n, Duckdb.HUGEINT), 5n)
-      assert.strictEqual(decodeValue(1.5, Duckdb.DOUBLE), 1.5)
-      assert.strictEqual(decodeValue(Duckdb.decimalValue(1234n, 10, 2), Duckdb.DECIMAL(10, 2)), 12.34)
-      assert.strictEqual(decodeValue("duck", Duckdb.ENUM(["duck"])), "duck")
-      assert.deepStrictEqual(
-        decodeValue(Duckdb.blobValue(new Uint8Array([1, 2])), Duckdb.BLOB),
-        new Uint8Array([1, 2])
-      )
-      assert.deepStrictEqual(decodeValue(Duckdb.bitValue("101"), Duckdb.BIT), new Uint8Array([5, 253]))
-      assert.deepStrictEqual(decodeValue(Duckdb.dateValue(19724), Duckdb.DATE), new Date("2024-01-02T00:00:00.000Z"))
-      assert.strictEqual(decodeValue(Duckdb.timeValue(11045000000n), Duckdb.TIME), 11045000000n)
-      assert.deepStrictEqual(
-        decodeValue(Duckdb.timestampValue(1704164645000000n), Duckdb.TIMESTAMP),
-        new Date("2024-01-02T03:04:05.000Z")
-      )
-      assert.deepStrictEqual(
-        decodeValue(Duckdb.timestampTZValue(1704164645000000n), Duckdb.TIMESTAMPTZ),
-        new Date("2024-01-02T03:04:05.000Z")
-      )
-      assert.deepStrictEqual(
-        decodeValue(Duckdb.intervalValue(1, 2, 3000000n), Duckdb.INTERVAL),
-        { months: 1, days: 2, micros: 3000000n }
-      )
-      assert.strictEqual(
-        decodeValue(Duckdb.uuidValue(1n), Duckdb.UUID),
-        "00000000-0000-0000-0000-000000000001"
-      )
-      assert.deepStrictEqual(
-        decodeValue(Duckdb.listValue([1, 2]), Duckdb.LIST(Duckdb.INTEGER)),
-        [1, 2]
-      )
-      assert.deepStrictEqual(
-        decodeValue(Duckdb.structValue({ a: 1, b: "x" }), Duckdb.STRUCT({ a: Duckdb.INTEGER, b: Duckdb.VARCHAR })),
-        { a: 1, b: "x" }
-      )
-      assert.deepStrictEqual(
-        decodeValue(
-          Duckdb.mapValue([{ key: 1, value: "a" }]),
-          Duckdb.MAP(Duckdb.INTEGER, Duckdb.VARCHAR)
-        ),
-        [{ key: 1, value: "a" }]
-      )
-      assert.deepStrictEqual(
-        decodeValue(Duckdb.unionValue("a", 1), Duckdb.UNION({ a: Duckdb.INTEGER })),
-        { tag: "a", value: 1 }
-      )
-      assert.strictEqual(decodeValue(Duckdb.variantValue("hello"), Duckdb.VARIANT), "hello")
-      assert.isNull(decodeValue(null, Duckdb.SQLNULL))
-      assert.strictEqual(decodeValue("{\"k\":1}", Duckdb.VARCHAR), "{\"k\":1}")
-    }))
-
-  it.effect("round-trips the JavaScript representation through the codec", () =>
-    Effect.sync(() => {
-      const cases: ReadonlyArray<readonly [unknown, Duckdb.DuckDBType]> = [
-        [true, Duckdb.BOOLEAN],
-        [4n, Duckdb.BIGINT],
-        [170141183460469231731687303715884105727n, Duckdb.HUGEINT],
-        [12.34, Duckdb.DECIMAL(10, 2)],
-        ["duck", Duckdb.VARCHAR],
-        ["00000000-0000-0000-0000-000000000001", Duckdb.UUID],
-        [[1, 2, 3], Duckdb.LIST(Duckdb.INTEGER)],
-        [{ a: 1, b: "x" }, Duckdb.STRUCT({ a: Duckdb.INTEGER, b: Duckdb.VARCHAR })],
-        [{ tag: "a", value: 1 }, Duckdb.UNION({ a: Duckdb.INTEGER })],
-        ["hello", Duckdb.VARIANT]
-      ]
-      for (const [value, type] of cases) {
-        assert.deepStrictEqual(decodeValue(encodeValue(value, type), type), value, String(type))
       }
     }))
 })

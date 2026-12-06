@@ -36,10 +36,10 @@ import type * as Scope from "effect/Scope"
 import type { Connection } from "effect/sql/SqlConnection"
 import { SqlError, SqlSyntaxError, UnknownError } from "effect/sql/SqlError"
 import * as Stream from "effect/Stream"
-import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
-import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
-import { classifyError } from "./internal/classify.ts"
-import { extractStatements } from "./internal/statements.ts"
+import { DuckdbCodecError, encodeValue } from "../DuckdbTypeCodec.ts"
+import { classifyError } from "./classify.ts"
+import type { DuckdbResultRepresentation } from "./representation.ts"
+import { extractStatements } from "./statements.ts"
 
 /**
  * A connection opened from a `DuckDBInstance`.

@@ -112,7 +112,7 @@ describe("transaction state is never inferred from SQL text", () => {
       const database = yield* tempDatabase()
       const client = yield* DuckdbClient.make({
         filename: database.filename,
-        connectionStrategy: DuckdbClient.pooledConnections(1)
+        connectionStrategy: DuckdbPool.pooledConnections(1)
       }).pipe(Effect.provide(Reactivity.layer))
 
       yield* client`create table tx (id integer)`
