@@ -1,5 +1,5 @@
 import * as Duckdb from "@duckdb/node-api"
-import { DuckdbClient } from "@effect/sql-duckdb"
+import { DuckdbClient, DuckdbPool } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
 import { Reactivity } from "effect/reactivity"
@@ -81,7 +81,7 @@ describe("Client", () => {
 
   it.effect("leases connections from a pool", () =>
     Effect.gen(function*() {
-      const sql = yield* makeClient({ connectionStrategy: DuckdbClient.pooledConnections(2) })
+      const sql = yield* makeClient({ connectionStrategy: DuckdbPool.pooledConnections(2) })
       const results = yield* Effect.forEach(
         [1, 2, 3, 4],
         (value) => sql`select ${value} as value`,
@@ -96,8 +96,8 @@ describe("Client", () => {
     }))
 
   it("rejects an invalid pool size when the strategy is built", () => {
-    assert.throws(() => DuckdbClient.pooledConnections(0), /positive integer/)
-    assert.throws(() => DuckdbClient.pooledConnections(1.5), /positive integer/)
+    assert.throws(() => DuckdbPool.pooledConnections(0), /positive integer/)
+    assert.throws(() => DuckdbPool.pooledConnections(1.5), /positive integer/)
   })
 
   it.effect("reuses one instance per path and closes it when the client ends", () =>

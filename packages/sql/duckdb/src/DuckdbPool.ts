@@ -36,9 +36,9 @@ import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
 import type { SqlError } from "effect/sql/SqlError"
-import { makeConnection } from "./DuckdbConnection.ts"
-import type { DuckdbConnection } from "./DuckdbConnection.ts"
-import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
+import { makeConnection } from "./internal/connection.ts"
+import type { DuckdbConnection } from "./internal/connection.ts"
+import type { DuckdbResultRepresentation } from "./internal/representation.ts"
 
 /**
  * The connection leasing and transaction-recovery facilities a DuckDB client
@@ -51,11 +51,10 @@ import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
  * point: it runs on the transaction's connection after `COMMIT` fails, rolls it
  * back, and treats DuckDB's "no transaction is active" answer as success.
  *
- * @stability unstable
- * @category models
+ * @internal
  * @since 4.0.0
  */
-export interface DuckdbConnectionProvider {
+interface DuckdbConnectionProvider {
   readonly acquirer: Acquirer
   readonly borrower: Borrower
   /**
@@ -95,7 +94,7 @@ export interface DuckdbConnectionStrategyOptions {
    * Row representation read by the connections this strategy opens. Defaults
    * to `"js"`; the client passes its own configuration here.
    */
-  readonly resultRepresentation?: DuckdbResultRepresentation | undefined
+  readonly resultRepresentation?: "js" | "json" | "raw" | undefined
 }
 
 /**

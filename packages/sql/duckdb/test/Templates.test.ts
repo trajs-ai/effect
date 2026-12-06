@@ -18,9 +18,10 @@ import { DuckdbClient } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as Statement from "effect/sql/Statement"
+import { makeCompiler } from "../src/internal/compiler.ts"
 import { assertCompiled, assertRows, fileClient, memoryClientLayer } from "./utils.ts"
 
-const compiler = DuckdbClient.makeCompiler()
+const compiler = makeCompiler()
 const sql = Statement.make(Effect.void as never, compiler, [], undefined)
 
 // TEMPLATE: unit case. Use when the behavior needs no database: SQL

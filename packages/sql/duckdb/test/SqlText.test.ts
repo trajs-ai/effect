@@ -6,18 +6,18 @@
  * The driver embeds caller-supplied identifiers and string literals in SQL it
  * builds itself (the startup `ATTACH`, bulk inserts and the migrator dump), so
  * one escaping bug would spread across several call sites. These cases pin the
- * table of quote/dot/empty-string shapes once through the public `DuckdbInsert`
- * helpers, which alias the one internal implementation rather than keeping a
- * second copy. `escapeIdentifier` applies the segment rule to every dot-separated
- * part, so the table also covers segment quoting.
+ * table of quote and empty-string shapes once through the one internal
+ * implementation in `internal/sql.ts`, which every SQL-building call site
+ * shares, rather than keeping a second copy. A dotted table reference is
+ * rendered by the statement compiler, not by these helpers.
  *
  * @since 4.0.0
  */
-import { DuckdbInsert } from "@effect/sql-duckdb"
 import { assert, it } from "@effect/vitest"
+import { quoteIdentifierSegment, quoteString } from "../src/internal/sql.ts"
 
-const escapeIdentifier = DuckdbInsert.escapeIdentifier
-const escapeString = DuckdbInsert.escapeString
+const escapeIdentifier = quoteIdentifierSegment
+const escapeString = quoteString
 
 const identifierCases: ReadonlyArray<readonly [value: string, expected: string]> = [
   ["name", "\"name\""],
@@ -25,10 +25,9 @@ const identifierCases: ReadonlyArray<readonly [value: string, expected: string]>
   ["", "\"\""],
   ["weird\"name", "\"weird\"\"name\""],
   ["quote'name", "\"quote'name\""],
-  ["schema.table", "\"schema\".\"table\""],
-  ["catalog.schema.table", "\"catalog\".\"schema\".\"table\""],
-  ["a\"b.c'd", "\"a\"\"b\".\"c'd\""],
-  ["trailing.", "\"trailing\".\"\""]
+  ["schema.table", "\"schema.table\""],
+  ["a\"b.c'd", "\"a\"\"b.c'd\""],
+  ["trailing.", "\"trailing.\""]
 ]
 
 const stringCases: ReadonlyArray<readonly [value: string, expected: string]> = [
@@ -41,7 +40,7 @@ const stringCases: ReadonlyArray<readonly [value: string, expected: string]> = [
   ["both ' and \"", "'both '' and \"'"]
 ]
 
-it("quotes identifiers per dotted segment and doubles embedded quotes", () => {
+it("quotes a single identifier name and doubles embedded quotes", () => {
   for (const [value, expected] of identifierCases) {
     assert.strictEqual(escapeIdentifier(value), expected)
   }

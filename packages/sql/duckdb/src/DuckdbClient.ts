@@ -22,10 +22,9 @@
  * pass `connectionStrategy` to swap in another policy, such as
  * `pooledConnections`.
  *
- * The connection, the pool and the SQL text helpers live in their own modules
- * (`DuckdbConnection`, `DuckdbPool`, `internal/sql` and
- * `internal/attach`) and are re-exported here, so this module keeps the
- * public surface it had before the split.
+ * Connection leasing lives in `DuckdbPool`; this module only wires the driver.
+ * The connection adapter, the attach statement builder and the appender
+ * wrapper are internal.
  *
  * @stability unstable
  * @since 4.0.0
@@ -40,22 +39,17 @@ import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
-import * as DuckdbAppender from "./DuckdbAppender.ts"
+import type { DuckdbAppender, DuckdbAppenderError } from "./DuckdbAppender.ts"
 import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
 import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
 import type { DuckdbConnectionStrategy } from "./DuckdbPool.ts"
 import { serializedConnections } from "./DuckdbPool.ts"
-import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
+import { withClientAppender } from "./internal/appender.ts"
 import { attachStatement, type DuckdbAttachConfig } from "./internal/attach.ts"
 import { classifyError } from "./internal/classify.ts"
 import { attachCompiler, makeCompiler } from "./internal/compiler.ts"
 import { compileAndRun } from "./internal/execute.ts"
 import { acquire as acquireInstance, instanceOptions } from "./internal/instance.ts"
-
-/** @since 4.0.0 */
-export * from "./DuckdbPool.ts"
-/** @since 4.0.0 */
-export * from "./internal/attach.ts"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const ATTR_DB_NAMESPACE = "db.namespace"
@@ -125,13 +119,13 @@ export interface DuckdbClient extends Client.Base {
    * rows it appends are committed or rolled back with that transaction. Every
    * call records a `duckdb.appender` span naming the target table.
    *
-   * Use this instead of `DuckdbAppender.fromInstance` / `makeAppender`, which
-   * are raw-connection escape hatches that bypass transactions and tracing.
+   * This is the only supported way to bulk-write rows: it participates in the
+   * client's transactions, spans and connection strategy.
    */
   readonly withAppender: <A, E, R>(
     table: string,
-    f: (appender: DuckdbAppender.DuckdbAppender) => Effect.Effect<A, E, R>
-  ) => Effect.Effect<A, E | DuckdbAppender.DuckdbAppenderError | SqlError, R>
+    f: (appender: DuckdbAppender) => Effect.Effect<A, E, R>
+  ) => Effect.Effect<A, E | DuckdbAppenderError | SqlError, R>
 }
 
 /**
@@ -230,8 +224,7 @@ export interface DuckdbClientConfig {
    * **Details**
    *
    * A failure to attach fails client construction with the same `SqlError`
-   * reason DuckDB reported, under a message naming the alias. `attachStatement`
-   * turns one entry into the exact SQL text.
+   * reason DuckDB reported, under a message naming the alias.
    */
   readonly attach?: ReadonlyArray<DuckdbAttachConfig> | undefined
   /**
@@ -248,7 +241,7 @@ export interface DuckdbClientConfig {
    * The choice only affects how a result is read; the SQL text, parameter
    * binding and execution path are identical in all three modes.
    */
-  readonly resultRepresentation?: DuckdbResultRepresentation | undefined
+  readonly resultRepresentation?: "js" | "json" | "raw" | undefined
   readonly spanAttributes?: Record<string, unknown> | undefined
   readonly transformResultNames?: ((str: string) => string) | undefined
   readonly transformQueryNames?: ((str: string) => string) | undefined
@@ -359,9 +352,9 @@ export const make = (
         compileAndRun<A>(client, "insert", () => compileInsert(insertOptions, compiler)),
       withAppender: <A, E, R>(
         table: string,
-        f: (appender: DuckdbAppender.DuckdbAppender) => Effect.Effect<A, E, R>
+        f: (appender: DuckdbAppender) => Effect.Effect<A, E, R>
       ) =>
-        DuckdbAppender.withClientAppender({
+        withClientAppender({
           client,
           acquirer: provider.acquirer,
           spanAttributes,
@@ -424,17 +417,3 @@ export const layer = (
         Context.add(Client.SqlClient, client)
       ))
   ).pipe(Layer.provide(Reactivity.layer))
-
-/**
- * Creates the SQL statement compiler for DuckDB.
- *
- * **Details**
- *
- * See the implementation in `internal/compiler` for the placeholder,
- * identifier and `updateValues` rules.
- *
- * @stability unstable
- * @category constructors
- * @since 4.0.0
- */
-export { makeCompiler } from "./internal/compiler.ts"
