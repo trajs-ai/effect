@@ -35,7 +35,7 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
-import { SqlError, UnknownError } from "effect/sql/SqlError"
+import { ConnectionError, SqlError, UnknownError } from "effect/sql/SqlError"
 import { makeConnection } from "./internal/connection.ts"
 import type { DuckdbConnection } from "./internal/connection.ts"
 import type { DuckdbResultRepresentation } from "./internal/representations.ts"
@@ -98,8 +98,33 @@ export interface DuckdbConnectionStrategyOptions {
 }
 
 /**
+ * The core acquirer reused by {@link serializedConnections} describes a
+ * connection it had to poison as a "SQLite" connection. DuckDB users must not
+ * see another driver's brand, so the same failure is re-labelled here with the
+ * driver's own message and the core cause is preserved.
+ */
+const CORE_POISON_MESSAGE = "SQLite connection cannot be reused after failed COMMIT cleanup"
+
+const relabelPoison = (error: SqlError): SqlError => {
+  const reason = error.reason
+  if (reason._tag !== "ConnectionError" || reason.message === undefined) {
+    return error
+  }
+  if (!reason.message.includes(CORE_POISON_MESSAGE)) {
+    return error
+  }
+  return new SqlError({
+    reason: new ConnectionError({
+      message: "DuckdbClient: the connection cannot be reused after a failed COMMIT cleanup",
+      operation: reason.operation,
+      cause: reason.cause
+    })
+  })
+}
+
+/**
  * Whether a failed statement is DuckDB's answer for "there was no transaction
- * to end". `ROLLBACK` is the only transaction-state probe the engine offers, so
+ * to end". `rollback` is the only transaction-state probe the engine offers, so
  * the cleanup runs it and accepts this result.
  */
 const isNoTransactionActive = (error: SqlError): boolean => {
@@ -150,10 +175,13 @@ export const serializedConnections: DuckdbConnectionStrategy = (
     })
 
     return identity<DuckdbConnectionProvider>({
-      acquirer: acquirers.acquirer,
-      borrower: acquirers.borrower,
-      transactionAcquirer: acquirers.transactionAcquirer,
-      onCommitFailure: acquirers.onCommitFailure
+      acquirer: acquirers.acquirer.pipe(Effect.mapError(relabelPoison)),
+      borrower: (f) =>
+        acquirers.borrower(f).pipe(
+          Effect.mapError((error) => error instanceof SqlError ? relabelPoison(error) : error)
+        ),
+      transactionAcquirer: acquirers.transactionAcquirer.pipe(Effect.mapError(relabelPoison)),
+      onCommitFailure: (connection) => acquirers.onCommitFailure(connection).pipe(Effect.mapError(relabelPoison))
     })
   })
 
