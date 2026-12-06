@@ -1,3 +1,4 @@
+import * as Duckdb from "@duckdb/node-api"
 import { DuckdbClient } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
@@ -130,6 +131,90 @@ describe("Client", () => {
           )
         })
       )
+    }))
+
+  it.effect("keeps the shared instance open while another client for the same path holds it", () =>
+    withTempDir((directory) =>
+      Effect.gen(function*() {
+        const filename = join(directory, "shared.duckdb")
+        const holder = yield* makeClient({ filename })
+
+        yield* Effect.scoped(
+          Effect.gen(function*() {
+            const other = yield* makeClient({ filename })
+            yield* other`create table shared (value integer)`
+            yield* other`insert into shared values (1)`
+          })
+        )
+
+        // The first client is closed, so the instance must still be alive:
+        // the row written through the other client is readable, which would
+        // be impossible against a closed instance.
+        assert.deepStrictEqual(yield* holder`select value from shared`, [{ value: 1 }])
+      })
+    ))
+
+  it.effect("rejects a second client for the same path with different instance options", () =>
+    withTempDir((directory) =>
+      Effect.gen(function*() {
+        const filename = join(directory, "conflict.duckdb")
+        yield* Effect.scoped(
+          Effect.gen(function*() {
+            yield* makeClient({ filename, threads: 2 })
+            const error = yield* makeClient({ filename, threads: 3 }).pipe(Effect.flip)
+            assert.strictEqual(error._tag, "SqlError")
+            assert.strictEqual(error.reason._tag, "UnknownError")
+            assert.isFalse(error.isRetryable)
+            assert.include(error.message, "threads")
+            assert.include(error.message, "\"2\"")
+            assert.include(error.message, "\"3\"")
+          })
+        )
+      })
+    ))
+
+  it.effect("opens a path with different options once the previous client closed", () =>
+    withTempDir((directory) =>
+      Effect.gen(function*() {
+        const filename = join(directory, "reopen.duckdb")
+        yield* Effect.scoped(
+          Effect.gen(function*() {
+            const first = yield* makeClient({ filename, threads: 2 })
+            yield* first`create table reopened (value integer)`
+          })
+        )
+        const second = yield* makeClient({ filename, threads: 3 })
+        assert.deepStrictEqual(yield* second`select value from reopened`, [])
+      })
+    ))
+
+  it.effect("maps a configuration conflict opened outside the client to a non-retryable error", () =>
+    withTempDir((directory) =>
+      Effect.gen(function*() {
+        const filename = join(directory, "external.duckdb")
+        yield* Effect.scoped(
+          Effect.gen(function*() {
+            yield* Effect.acquireRelease(
+              Effect.promise(() => Duckdb.DuckDBInstance.fromCache(filename, { threads: "1" })),
+              (instance) => Effect.sync(() => instance.closeSync())
+            )
+            const error = yield* makeClient({ filename, threads: 2 }).pipe(Effect.flip)
+            assert.strictEqual(error._tag, "SqlError")
+            assert.strictEqual(error.reason._tag, "UnknownError")
+            assert.isFalse(error.isRetryable)
+            assert.include(error.message, filename)
+          })
+        )
+      })
+    ))
+
+  it.effect("never shares in-memory databases", () =>
+    Effect.gen(function*() {
+      const first = yield* makeClient()
+      yield* first`create table only_here (value integer)`
+      const second = yield* makeClient()
+      const error = yield* second`select * from only_here`.pipe(Effect.flip)
+      assert.strictEqual(error.reason._tag, "SqlSyntaxError")
     }))
 
   it.effect("reports failures as SqlError", () =>

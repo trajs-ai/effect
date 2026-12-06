@@ -7,13 +7,20 @@
  * and the generic {@link Client.SqlClient} service. `make` opens a DuckDB
  * instance through the process-wide instance cache, creates a scoped
  * connection provider, pings the database by default, and closes every
- * connection and the instance when its scope ends.
+ * connection when its scope ends.
  *
- * The instance is shared per database path: two layers built for the same file
- * reuse one `DuckDBInstance`, which keeps DuckDB from mounting the same
- * database twice in a process. Connections are acquired from a serialized
- * single connection by default; pass `connectionStrategy` to swap in another
- * policy, such as {@link pooledConnections}.
+ * The instance is shared per database file and instance configuration: clients
+ * built for the same file with the same options reuse one `DuckDBInstance`, and
+ * it closes when the last of them closes. DuckDB itself allows only one
+ * configuration per file in a process, so a client that asks for different
+ * options while the file is open fails with a non-retryable `SqlError` that
+ * names the conflicting options; {@link DuckdbClientConfig.options} and the
+ * typed shortcuts document which values form that configuration. In-memory
+ * databases are never shared.
+ *
+ * Connections are acquired from a serialized single connection by default;
+ * pass `connectionStrategy` to swap in another policy, such as
+ * `pooledConnections`.
  *
  * The connection, the pool and the SQL text helpers live in their own modules
  * (`DuckdbConnection`, `DuckdbPool`, `internal/sql` and
@@ -23,7 +30,7 @@
  * @stability unstable
  * @since 4.0.0
  */
-import * as Duckdb from "@duckdb/node-api"
+import type * as Duckdb from "@duckdb/node-api"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -35,28 +42,18 @@ import { SqlError, UnknownError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
 import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
-import {
-  type DuckdbConnectionProvider,
-  type DuckdbConnectionStrategy,
-  type DuckdbConnectionStrategyOptions,
-  pooledConnections,
-  serializedConnections
-} from "./DuckdbPool.ts"
+import type { DuckdbConnectionStrategy } from "./DuckdbPool.ts"
+import { serializedConnections } from "./DuckdbPool.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
-import { attachStatement, type DuckdbAttachConfig, type DuckdbAttachType } from "./internal/attach.ts"
+import { attachStatement, type DuckdbAttachConfig } from "./internal/attach.ts"
 import { classifyError } from "./internal/classify.ts"
 import { compileAndRun } from "./internal/execute.ts"
+import { acquire as acquireInstance, instanceOptions } from "./internal/instance.ts"
 
-export {
-  attachStatement,
-  type DuckdbAttachConfig,
-  type DuckdbAttachType,
-  type DuckdbConnectionProvider,
-  type DuckdbConnectionStrategy,
-  type DuckdbConnectionStrategyOptions,
-  pooledConnections,
-  serializedConnections
-}
+/** @since 4.0.0 */
+export * from "./DuckdbPool.ts"
+/** @since 4.0.0 */
+export * from "./internal/attach.ts"
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name"
 const ATTR_DB_NAMESPACE = "db.namespace"
@@ -96,7 +93,8 @@ export interface DuckdbClient extends Client.Base {
    * The `@duckdb/node-api` instance behind this client, for driver features
    * the SQL client does not wrap, such as appenders or custom functions.
    * Requests made directly on it bypass this client's connection strategy,
-   * tracing and interruption handling. It is closed with the client's scope.
+   * tracing and interruption handling. It is closed when the last client that
+   * shares it closes.
    */
   readonly instance: Duckdb.DuckDBInstance
   /**
@@ -137,30 +135,51 @@ export interface DuckdbClientConfig {
   /**
    * Database file path, or `":memory:"` to keep the database in memory
    * (default: `":memory:"`). File paths are opened through the process-wide
-   * instance cache, so every client for the same path shares one
-   * `DuckDBInstance`; in-memory databases are never shared.
+   * instance cache, so clients for the same path share one `DuckDBInstance`
+   * while they are open; the cache key includes the instance configuration
+   * below, and two open clients that disagree on it fail instead of opening
+   * the file twice. In-memory databases are never shared.
    */
   readonly filename?: string | undefined
   /**
-   * Options passed to `DuckDBInstance.fromCache` as-is. Keys and values follow
-   * DuckDB's configuration, such as `"threads"` or
-   * `"storage_compatibility_version"`.
+   * Raw DuckDB instance configuration. Keys and values follow DuckDB's
+   * configuration, such as `"memory_limit"` or `"temp_directory"`.
+   *
+   * **Details**
+   *
+   * These options are part of the instance configuration: while one client has
+   * a file open, a client for the same file may not pass different values.
    */
   readonly options?: Record<string, string> | undefined
   /**
    * Worker threads used by the instance, mapped to the DuckDB `threads`
    * option. Overrides the same key in `options`.
+   *
+   * **Details**
+   *
+   * Part of the instance configuration: two open clients for one file cannot
+   * disagree on it.
    */
   readonly threads?: number | undefined
   /**
    * Opens the database read-only, mapped to the DuckDB `access_mode` option
    * (`READ_ONLY` or `READ_WRITE`). Overrides the same key in `options`.
+   *
+   * **Details**
+   *
+   * Part of the instance configuration: two open clients for one file cannot
+   * disagree on it.
    */
   readonly readOnly?: boolean | undefined
   /**
    * Storage format compatibility version, mapped to the DuckDB
    * `storage_compatibility_version` option. Overrides the same key in
    * `options`.
+   *
+   * **Details**
+   *
+   * Part of the instance configuration: two open clients for one file cannot
+   * disagree on it.
    */
   readonly storageCompatibilityVersion?: string | undefined
   /**
@@ -180,6 +199,8 @@ export interface DuckdbClientConfig {
    * instance opens and before the initial ping. Each entry runs one `ATTACH`
    * statement, so the catalogs are ready for the first user statement and are
    * shared by every connection the strategy leases.
+   *
+   * **Details**
    *
    * A failure to attach fails client construction with the same `SqlError`
    * reason DuckDB reported, under a message naming the alias. `attachStatement`
@@ -206,25 +227,16 @@ export interface DuckdbClientConfig {
   readonly transformQueryNames?: ((str: string) => string) | undefined
 }
 
-const instanceOptions = (options: DuckdbClientConfig): Record<string, string> => {
-  const merged: Record<string, string> = { ...options.options }
-  if (options.threads !== undefined) {
-    merged["threads"] = String(options.threads)
-  }
-  if (options.readOnly !== undefined) {
-    merged["access_mode"] = options.readOnly ? "READ_ONLY" : "READ_WRITE"
-  }
-  if (options.storageCompatibilityVersion !== undefined) {
-    merged["storage_compatibility_version"] = options.storageCompatibilityVersion
-  }
-  return merged
-}
-
 /**
- * Creates a `DuckdbClient` that opens the instance through the process-wide
- * instance cache, reuses it across clients for the same path, and closes it
- * when its scope ends. It pings DuckDB by default and maps failures to
- * `SqlError`.
+ * Creates a `DuckdbClient` from a configuration.
+ *
+ * **Details**
+ *
+ * The instance is taken from the process-wide cache: clients for the same file
+ * and the same instance configuration share it, and it closes when the last of
+ * them closes. A client that asks for a different configuration while the file
+ * is open fails with a non-retryable `SqlError` naming the conflicting options.
+ * DuckDB is pinged by default so a failing open surfaces at construction.
  *
  * @stability unstable
  * @category constructors
@@ -254,26 +266,17 @@ export const make = (
         })
     )
     const filename = options.filename ?? DEFAULT_FILENAME
+    const instanceConfiguration = instanceOptions(options)
     const compiler = makeCompiler(options.transformQueryNames)
     const transformRows = options.transformResultNames
       ? Statement.defaultTransforms(options.transformResultNames).array
       : undefined
 
-    const instance = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => Duckdb.DuckDBInstance.fromCache(filename, instanceOptions(options)),
-        catch: (cause) =>
-          new SqlError({
-            reason: classifyError(
-              cause,
-              "DuckdbClient: Failed to open the database",
-              "connect",
-              "connection"
-            )
-          })
-      }),
-      (instance) => Effect.sync(() => instance.closeSync())
+    const instanceLease = yield* Effect.acquireRelease(
+      acquireInstance(filename, instanceConfiguration),
+      (lease) => Effect.sync(lease.release)
     )
+    const instance = instanceLease.instance
 
     const provider = yield* (options.connectionStrategy ?? serializedConnections)(instance, {
       resultRepresentation: options.resultRepresentation
