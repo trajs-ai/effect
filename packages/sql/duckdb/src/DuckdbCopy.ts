@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect"
 import type * as SqlClient from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
 import { escapeIdentifier, escapeString } from "./DuckdbInsert.ts"
-import { compileAndRun } from "./internal/DuckdbExecute.ts"
+import { compileAndRun } from "./internal/execute.ts"
 
 /**
  * A file format `COPY ... FROM` understands.

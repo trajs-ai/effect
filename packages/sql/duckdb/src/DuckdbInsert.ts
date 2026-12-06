@@ -18,7 +18,7 @@
  * @since 4.0.0
  */
 import * as Data from "effect/Data"
-import { quoteIdentifier, quoteString } from "./internal/DuckdbSql.ts"
+import { quoteIdentifier, quoteString } from "./internal/sql.ts"
 
 /**
  * Conflict handling for {@link insertQuery}.

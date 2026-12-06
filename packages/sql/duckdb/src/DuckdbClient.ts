@@ -16,8 +16,8 @@
  * policy, such as {@link pooledConnections}.
  *
  * The connection, the pool and the SQL text helpers live in their own modules
- * (`DuckdbConnection`, `DuckdbPool`, `internal/DuckdbSql` and
- * `internal/DuckdbAttach`) and are re-exported here, so this module keeps the
+ * (`DuckdbConnection`, `DuckdbPool`, `internal/sql` and
+ * `internal/attach`) and are re-exported here, so this module keeps the
  * public surface it had before the split.
  *
  * @stability unstable
@@ -44,8 +44,8 @@ import {
   serializedConnections
 } from "./DuckdbPool.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
-import { attachStatement, type DuckdbAttachConfig, type DuckdbAttachType } from "./internal/DuckdbAttach.ts"
-import { compileAndRun } from "./internal/DuckdbExecute.ts"
+import { attachStatement, type DuckdbAttachConfig, type DuckdbAttachType } from "./internal/attach.ts"
+import { compileAndRun } from "./internal/execute.ts"
 
 export {
   attachStatement,

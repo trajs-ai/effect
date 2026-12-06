@@ -72,7 +72,7 @@ describe("@effect/sql-duckdb release registration", () => {
     }>("packages/sql/duckdb/package.json")
     const pin = manifest.dependencies?.["@duckdb/node-api"]
     assert.isString(pin)
-    assert.match(pin, PIN, "@duckdb/node-api must be an exact version, not a range")
+    assert.match(pin ?? "", PIN, "@duckdb/node-api must be an exact version, not a range")
 
     const effectManifest = await readJson<{ readonly version: string }>("packages/effect/package.json")
     assert.strictEqual(

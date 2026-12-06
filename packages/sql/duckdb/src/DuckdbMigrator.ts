@@ -33,7 +33,7 @@ import * as Path from "effect/Path"
 import * as Migrator from "effect/sql/Migrator"
 import * as Client from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { quoteIdentifierSegment as quoteIdentifier, quoteString } from "./internal/DuckdbSql.ts"
+import { quoteIdentifierSegment as quoteIdentifier, quoteString } from "./internal/sql.ts"
 
 /**
  * @since 4.0.0
