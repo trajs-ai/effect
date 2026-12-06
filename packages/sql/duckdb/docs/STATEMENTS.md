@@ -3,8 +3,8 @@
 How `@effect/sql-duckdb` compiles a template, chooses between the prepared and
 unprepared paths, streams a result, and releases the connection. Verified
 against DuckDB 2.0.1 / `@duckdb/node-api` 2.0.1-r.1; the behavior is pinned by
-`test/unit/Compiler.test.ts`, `test/integration/PreparedStatements.test.ts` and
-`test/integration/Streaming.test.ts`.
+`test/Compiler.test.ts`, `test/PreparedStatements.test.ts` and
+`test/Streaming.test.ts`.
 
 ## Compilation
 
@@ -29,7 +29,7 @@ on purpose, because DuckDB accepts SQLite's `?` placeholders, `RETURNING` and
 `sql.in`, `sql.onDialect`) then pick the branch that matches. As a consequence,
 `sql.onDialect` and `sql.onDialectOrElse` take their `sqlite` branch; a helper
 that emits SQLite-only syntax should be checked against DuckDB before use, and
-`test/unit/Compiler.test.ts` pins the branch selection.
+`test/Compiler.test.ts` pins the branch selection.
 
 DuckDB infers a placeholder's type from its context, and the driver uses that
 type when a JavaScript value needs one. Primitives (`number`, `boolean`,
@@ -80,8 +80,6 @@ early stop never surfaces a `Resource In Use Error`, and the interrupt stays
 visible as the `INTERRUPT Error` cause if the statement fails. Interrupting the
 consuming fiber behaves the same way.
 
-<!-- example: examples/stream.ts -->
-
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
 import { Effect, Stream } from "effect"
@@ -126,7 +124,7 @@ while `executeUnprepared` accepts a parameterless script and returns the last
 statement's result.
 
 Questions about a specific execution member belong with the behavior tests:
-`test/integration/Parameters.test.ts` for `?` and `$n` binds,
-`test/integration/PreparedStatements.test.ts` for the prepare-once contract,
-and `test/integration/Streaming.test.ts` for chunking, early stop and
+`test/Parameters.test.ts` for `?` and `$n` binds,
+`test/PreparedStatements.test.ts` for the prepare-once contract,
+and `test/Streaming.test.ts` for chunking, early stop and
 interruption.

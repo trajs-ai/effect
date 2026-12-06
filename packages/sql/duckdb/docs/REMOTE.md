@@ -8,19 +8,19 @@ re-verified the open questions from TRAJS-13 on the same pins;
 `2.0.1-r.1` is still the newest published Node API, so there was no newer
 engine to test.
 
-Reproduce any row with `pnpm --dir packages/sql/duckdb test`; the remote cases
-live in `test/integration/Remote.test.ts`, TLS in
-`test/integration/RemoteTls.test.ts`, the multi-database cases in
-`test/integration/Attach.test.ts`, the namespace cases in
-`test/integration/Namespaces.test.ts`, and the local lakehouse cases in
-`test/integration/Delta.test.ts` and `test/integration/Iceberg.test.ts`. The
-Quack fixture (`test/utils/Quack.ts`) starts a real server on loopback, so no
+Reproduce any row with `pnpm vitest run --project @effect/sql-duckdb`; the remote cases
+live in `test/Remote.test.ts`, TLS in
+`test/RemoteTls.test.ts`, the multi-database cases in
+`test/Attach.test.ts`, the namespace cases in
+`test/Namespaces.test.ts`, and the local lakehouse cases in
+`test/Delta.test.ts` and `test/Iceberg.test.ts`. The
+Quack fixture (`test/utils.ts`) starts a real server on loopback, so no
 external service is needed. The `quack` extension (about 46 MB) is downloaded
 on first use; that one step needs network access and is reported as a
 `ConnectionError` with an actionable message instead of being skipped.
-PostgreSQL and MySQL need a live server; `test/integration/ExternalDatabases.test.ts`
+PostgreSQL and MySQL need a live server; `test/ExternalDatabases.test.ts`
 reads `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL` and skips without them, and
-`test/fixtures/external/docker-compose.yml` starts the endpoints used below.
+`test/fixtures/docker-compose.yml` starts the endpoints used below.
 
 ## Decisions
 
@@ -80,21 +80,21 @@ reads `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL` and skips without them, and
 | Server restart                    | existing attachment may keep working (HTTP keep-alive) or fail `Invalid Input Error: Invalid connection id`; recovery is `DETACH` + `ATTACH` | restart test                                                                                                                                                                          |
 | Parameterized statements          | **still not supported on 2.0.1-r.1 (latest)**                                                                                                | every `?`/`$1` statement: `Invalid Input Error: Values were not provided for the following parameters: 1, 2`; `quack_query` has no parameter argument                                 |
 | `interrupt()` on a remote query   | does not cancel remote work                                                                                                                  | interrupt after 300 ms left a cross join running and blocked the connection                                                                                                           |
-| `quack_cancel`                    | works from a second connection: the query fails `INTERRUPT` and the remote transaction may need `ROLLBACK`                                   | `test/integration/Remote.test.ts`                                                                                                                                                     |
+| `quack_cancel`                    | works from a second connection: the query fails `INTERRUPT` and the remote transaction may need `ROLLBACK`                                   | `test/Remote.test.ts`                                                                                                                                                     |
 | `quack_stop`                      | stops the whole server, not one query                                                                                                        | `CALL quack_stop('quack:127.0.0.1:9494')` → `Stopped listening ...`; used by the restart test                                                                                         |
 | Statement timeout                 | none in 2.0.1                                                                                                                                | no `statement_timeout` setting; `StatementTimeoutError` stays unreachable                                                                                                             |
 | TLS server                        | works, but only with `disable_ssl := false` and a certificate/key; `quack:` alone stays HTTP                                                 | `quack_generate_keys(directory := ...)` → `cert_file`, `key_file`, `fingerprint`; `quack_serve(..., disable_ssl := false, ssl_cert_file := ..., ssl_key_file := ...)` → `https://...` |
-| TLS attach with `ssl_fingerprint` | works; fingerprint pinning alone selects HTTPS and accepts the self-signed certificate                                                       | `test/integration/RemoteTls.test.ts`                                                                                                                                                  |
+| TLS attach with `ssl_fingerprint` | works; fingerprint pinning alone selects HTTPS and accepts the self-signed certificate                                                       | `test/RemoteTls.test.ts`                                                                                                                                                  |
 | TLS attach without a pin          | self-signed certificate rejected                                                                                                             | `IO Error: ... SSL peer certificate or SSH remote key was not OK`                                                                                                                     |
 | TLS client CA / hostname options  | not available on `ATTACH`                                                                                                                    | `ssl_cert_file` / `allow_other_hostname` → `Binder Error: Unrecognized option for attach`                                                                                             |
 | TLS hostname verification         | skipped when a fingerprint is pinned                                                                                                         | CN=localhost certificate without SAN accepted for `127.0.0.1` and for `localhost`                                                                                                     |
 | Plaintext client to TLS server    | fails on the first request                                                                                                                   | `ATTACH` without TLS options → `Server returned nothing (no headers, no data)`                                                                                                        |
-| ATTACH another DuckDB file        | works, read/write, cross-file joins                                                                                                          | `test/integration/Attach.test.ts`                                                                                                                                                     |
+| ATTACH another DuckDB file        | works, read/write, cross-file joins                                                                                                          | `test/Attach.test.ts`                                                                                                                                                     |
 | ATTACH SQLite                     | works, read/write, verified with `node:sqlite`                                                                                               | same file; SQLite exposes only `main` (`SQLite databases only have a single schema - "main"`)                                                                                         |
-| ATTACH PostgreSQL / MySQL         | works end to end against containers: DDL, parameterized DML, `alias.schema.table`, pushdown                                                  | `test/integration/ExternalDatabases.test.ts`, `test/fixtures/external/docker-compose.yml`                                                                                             |
-| ATTACH Delta (local path)         | works: read through `alias.main.alias`, `INSERT` commits a new Delta log entry                                                               | `test/integration/Delta.test.ts`                                                                                                                                                      |
+| ATTACH PostgreSQL / MySQL         | works end to end against containers: DDL, parameterized DML, `alias.schema.table`, pushdown                                                  | `test/ExternalDatabases.test.ts`, `test/fixtures/docker-compose.yml`                                                                                             |
+| ATTACH Delta (local path)         | works: read through `alias.main.alias`, `INSERT` commits a new Delta log entry                                                               | `test/Delta.test.ts`                                                                                                                                                      |
 | Delta on object storage           | not verified                                                                                                                                 | needs S3/ADLS/GCS credentials and a metastore                                                                                                                                         |
-| Iceberg local write / read        | works: `COPY ... (FORMAT iceberg)` writes metadata + Avro manifests, `iceberg_scan` reads them                                               | `test/integration/Iceberg.test.ts`                                                                                                                                                    |
+| Iceberg local write / read        | works: `COPY ... (FORMAT iceberg)` writes metadata + Avro manifests, `iceberg_scan` reads them                                               | `test/Iceberg.test.ts`                                                                                                                                                    |
 | ATTACH Iceberg (catalog)          | not verified                                                                                                                                 | needs a REST/Glue catalog; local `ATTACH ... (TYPE iceberg)` asks for `AUTHORIZATION_TYPE`/secret                                                                                     |
 | Nested schema without parent      | `SqlSyntaxError`                                                                                                                             | `CREATE SCHEMA finance.reports` on an empty database: `"finance" is not a catalog or schema`                                                                                          |
 | Remote pushdown                   | whole statement executes remotely                                                                                                            | `EXPLAIN` reports `Quack Query By Name`; SQL semantics unchanged                                                                                                                      |
@@ -137,12 +137,10 @@ const layer = DuckdbClient.layer({
 the client uses the same function, so the SQL text cannot drift from the
 configuration.
 
-## Executable example
+## Example
 
 The program below attaches a second local database and queries both catalogs in
 one statement. It is the same `attach` configuration a Quack server uses:
-
-<!-- example: examples/attach.ts -->
 
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
@@ -265,7 +263,7 @@ catalog and is not covered.
   statement must inline its values (`sql.unsafe`) or move the values into a
   local table and join. Re-verified on `2.0.1-r.1` (the newest published
   version) and on `quack_query`, which has no parameter argument.
-  `test/integration/Remote.test.ts` pins the error so a release that adds
+  `test/Remote.test.ts` pins the error so a release that adds
   binding fails the test and prompts an update here.
 - **Cancellation is an RPC, not `interrupt()`.** `interrupt()` only affects
   local execution and DuckDB 2.0.1 has no `statement_timeout`. Use
@@ -279,8 +277,8 @@ catalog and is not covered.
   the fingerprint and therefore the configuration.
 - **PostgreSQL and MySQL are verified, but only when a server is supplied.**
   The suite skips without `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL`; the
-  container recipe is in `test/fixtures/external/`. A CI job that starts those
-  containers would turn the skip into a gate.
+  container recipe is in `test/fixtures/docker-compose.yml`. Starting those
+  containers locally turns the skip into a real run.
 - **Iceberg and Delta are verified on local paths only.** Object storage,
   catalog authorization, Iceberg appends and Delta time travel are unverified.
   `ATTACH ... (TYPE iceberg)` needs a catalog, so only `COPY`/`iceberg_scan`

@@ -13,15 +13,13 @@ Pick by batch size and source:
 The paths share the parameter and type contract in [TYPES.md](./TYPES.md), so a
 `DATE`, `TIMESTAMP`, `DECIMAL`, `UUID`, `LIST`, `STRUCT` or `BLOB` value binds
 the same way whichever entry point you pick. Behavior is pinned by
-`test/integration/Insert.test.ts`, `test/integration/Appender.test.ts` and
-`test/integration/Copy.test.ts`.
+`test/Insert.test.ts`, `test/Appender.test.ts` and
+`test/Copy.test.ts`.
 
 ## Bulk `INSERT`
 
 `client.insertQuery` builds one multi-row statement and supports the DuckDB
 bulk-insert shapes:
-
-<!-- example: examples/bulk-insert.ts -->
 
 ```ts
 import { DuckdbClient } from "@effect/sql-duckdb"
@@ -79,11 +77,9 @@ the same encoding contract as the rest of the package.
 ## Appender
 
 The Appender buffers rows and commits them on `flush`; it is the fastest path
-and the benchmark in `benchmark/Throughput.bench.ts` measures it against a
-prepared `INSERT` per row at 100,000 rows. The wrapper is scoped, so the
-appender and its dedicated connection close even when the effect fails:
-
-<!-- example: examples/appender.ts -->
+for bulk writes, well ahead of a prepared `INSERT` per row. The wrapper is
+scoped, so the appender and its dedicated connection close even when the
+effect fails:
 
 ```ts
 import { DuckdbAppender, DuckdbClient } from "@effect/sql-duckdb"
@@ -131,8 +127,6 @@ how many rows it accepted.
 `DuckdbCopy.copyFrom` treats the source path as a **bind parameter**, so a path
 coming from user input cannot change the statement. Format keywords and option
 keys are validated, and string option values are escaped as SQL literals:
-
-<!-- example: examples/copy.ts -->
 
 ```ts
 import { DuckdbClient, DuckdbCopy } from "@effect/sql-duckdb"

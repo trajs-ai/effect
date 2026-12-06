@@ -12,20 +12,14 @@ any scaffolding first.
 ## Quick start
 
 ```sh
-# whole package, once
-pnpm --dir packages/sql/duckdb test
+# whole package, through the repository-wide project matrix
+pnpm vitest run --project @effect/sql-duckdb
 
-# red → green loop
-pnpm --dir packages/sql/duckdb test:watch
+# red → green loop, watching the same project
+pnpm vitest --project @effect/sql-duckdb
 
-# coverage report (text + html + json-summary, thresholds enforced)
-pnpm --dir packages/sql/duckdb coverage
-
-# throughput harness (never a CI gate)
-pnpm --dir packages/sql/duckdb bench
-
-# the same suite through the repository-wide project matrix
-pnpm test:duckdb
+# package type check
+pnpm --dir packages/sql/duckdb check
 ```
 
 No system DuckDB is required. `@duckdb/node-api` ships prebuilt native
@@ -37,53 +31,41 @@ bindings; `pnpm install` is the only setup step.
 packages/sql/duckdb/
   src/                      # implementation
   test/
-    Client.test.ts          # existing lifecycle tests
-    unit/                   # (add here) pure logic: compiler, codecs, parsing
-    integration/            # (add here) real in-memory / file databases
-    fixtures/               # shared .sql scripts and golden inputs
-    infrastructure/         # self-tests for fixtures and the templates
-    utils/                  # fixtures and assertions; NOT collected as tests
-      Database.ts           # makeMemoryDb / makeFileDb / withClient / rawConnection
-      Assertions.ts         # rows, JS value types, compiled SQL, SqlError, streams
-      Faults.ts             # real errors by category
-      Quack.ts              # real Quack server on loopback, free port, extension check
-      Sql.ts                # SQL log redaction
-      Versions.ts           # DuckDB / Node API version pins
+    *.test.ts               # every suite file, flat like the other SQL packages
+    fixtures/               # shared .sql scripts, golden inputs, compose files
+    utils.ts                # fixtures and assertions; NOT collected as a test
   typetest/                 # tstyche, checked by `pnpm test-types`
-  examples/                 # complete programs embedded in README.md and docs/*.md
-  benchmark/                # vitest bench, excluded from the test gate
-  vitest.test.config.ts
-  vitest.coverage.config.ts
-  vitest.bench.config.ts
   docs/                     # topic documents; docs/README.md is the index
 ```
 
-`test/utils/**` is excluded from Vitest collection by the root config
-(`vitest.config.ts`, `exclude`), so helper modules never run as empty test
-files. Their self-tests live in `test/infrastructure/` instead of beside them.
+`test/utils.ts` is not collected because the project only includes
+`test/**/*.test.ts`. Its self-tests live in `test/Fixtures.test.ts` instead of
+beside the helpers.
 
 Layer choice:
 
-| Layer          | Location              | Use for                                                        |
-| -------------- | --------------------- | -------------------------------------------------------------- |
-| unit           | `test/unit`           | compiler output, value conversion, message parsing, pure logic |
-| integration    | `test/integration`    | anything that opens a database, connection or transaction      |
-| fixtures       | `test/fixtures`       | shared SQL scripts and golden inputs referenced by tests       |
-| infrastructure | `test/infrastructure` | tests of the fixtures/assertions themselves                    |
-| type           | `typetest/*.tst.ts`   | public type-level guarantees, via tstyche                      |
-| docs           | `test/docs`           | executable documentation examples, links, capability matrix, release gate |
-| benchmark      | `benchmark`           | throughput and memory measurements, never correctness          |
+| Layer          | Location            | Use for                                                        |
+| -------------- | ------------------- | -------------------------------------------------------------- |
+| unit           | `test/*.test.ts`    | compiler output, value conversion, message parsing, pure logic |
+| integration    | `test/*.test.ts`    | anything that opens a database, connection or transaction      |
+| fixtures       | `test/fixtures`     | shared SQL scripts and golden inputs referenced by tests       |
+| infrastructure | `test/*.test.ts`    | tests of the fixtures/assertions themselves                    |
+| type           | `typetest/*.tst.ts` | public type-level guarantees, via tstyche                      |
+| docs           | `test/*.test.ts`    | capability matrix and release registration                     |
+
+Unit and integration suites share the flat `test/` directory, the same layout as
+`packages/sql/pg/test`; a file name says what it covers.
 
 ## Version pins
 
 `@duckdb/node-api` is pinned to the exact version in `package.json`, and
-`test/infrastructure/Versions.test.ts` asserts both the declared version and the
+`test/Versions.test.ts` asserts both the declared version and the
 engine version reported at runtime:
 
 - DuckDB engine `2.0.1`
 - `@duckdb/node-api` `2.0.1-r.1`
 
-Update `test/utils/Versions.ts`, the dependency pin and the lockfile together.
+Update `test/utils.ts`, the dependency pin and the lockfile together.
 A drift is a decision, not an incidental upgrade.
 
 ## Research findings
@@ -171,8 +153,8 @@ results for scale factors 0.01, 0.1 and 1
 
 Decision:
 
-- **Adopted for benchmarks only**, at `sf = 0.01` at most, because generation
-  time and disk use otherwise dominate the measurement.
+- **Not adopted**: the package ships no benchmark harness, and generation time
+  and disk use would dominate any measurement anyway.
 - **Not adopted for correctness now**: `PRAGMA tpch(n)` uses fixed bind
   parameters (the docs call this out as a limitation), so it cannot exercise
   our compiler or parameter binding. It would test DuckDB, not `@effect/sql-duckdb`.
@@ -198,13 +180,13 @@ Rules that follow:
 1. **No `Effect.scoped` around a test body.** `it.effect` / `it.live` already
    close the scope; yielding a fixture is enough. The only exception is a test
    that must observe a finalizer after the scope closes — see
-   `test/infrastructure/Fixtures.test.ts`.
+   `test/Fixtures.test.ts`.
 2. **Dependencies are provided by Layers.** Test doubles are services or
    layers; `vi.mock` is not used in this package's suite. (`packages/sql/clickhouse`
    uses `vi.mock` in its error-classification test; that is a legacy local
    choice, not the standard this package follows.)
 3. **Time is advanced with `TestClock.adjust`.** No `setTimeout`/sleep to wait
-   for scheduled work. The single exception is `Faults.interruptQuery`, which
+   for scheduled work. The single exception is `interruptQuery` in `test/utils.ts`, which
    needs a real worker thread to interrupt and is documented as `it.live`-only.
 4. **Resources are `Effect.acquireRelease`.** Connections, instances and temp
    directories are released by scope; the fixtures' self-tests assert that the
@@ -218,7 +200,7 @@ Two mismatches were found and resolved in favor of the repository:
 
 - **There is no `it.scoped` in `@effect/vitest` 4.2.0.** The scoped variant is
   `it.effect` (and `it.live` for live services). Templates in
-  `test/infrastructure/Templates.test.ts` use `it.effect` for the
+  `test/Templates.test.ts` use `it.effect` for the
   resource-oriented case.
 - **Synchronous `it.prop` cannot use layer-provided services**, because its
   callback cannot `yield`. For "shared layer + property test", use
@@ -227,11 +209,11 @@ Two mismatches were found and resolved in favor of the repository:
 
 The root `vitest.config.ts` also matters operationally:
 
-- `**/test/utils/**` and `**/benchmark/**` are excluded from test collection;
+- the project includes `test/**/*.test.{ts,tsx}`, so `test/utils.ts` is never
+  collected as an empty test file;
 - `**/*.integration.test.{ts,tsx}` only runs when `EFFECT_INTEGRATION_TESTS=1`.
-  For this package, integration files use a normal `.test.ts` name under
-  `test/integration/`, because an in-memory DuckDB is not an external service
-  and must run in the default gate.
+  For this package, integration files use a normal `.test.ts` name, because an
+  in-memory DuckDB is not an external service and must run in the default gate.
 
 ### 7. General testing practice
 
@@ -252,8 +234,7 @@ The root `vitest.config.ts` also matters operationally:
   exits. `acquireRelease` plus a post-scope check is the pattern.
 - **Concurrency/interruption** is tested with fibers and `it.live` only where
   the real driver is involved; `TestClock` covers time-based logic.
-- **Benchmarks are not gates.** They run in their own config and are reported
-  separately.
+- **No benchmarks in this package.** Throughput is not asserted anywhere.
 
 ## Decisions: adopt / reject
 
@@ -263,12 +244,12 @@ The root `vitest.config.ts` also matters operationally:
 | Database for required tests     | In-memory by default; temp-file database for persistence/WAL/Lock cases    |
 | System DuckDB / CLI             | Rejected as a dependency; manual debugging only                            |
 | SQLLogicTest runner             | Rejected; conventions borrowed (see below)                                 |
-| TPC-H / TPC-DS                  | Benchmark data source only, optional                                       |
+| TPC-H / TPC-DS                  | Not adopted; fixed bind parameters cannot exercise our compiler            |
 | Mocks                           | Layers and test services; no `vi.mock` in this package                     |
 | Time                            | `TestClock`; real time only for actual interruption races                  |
-| Coverage                        | v8, package-scoped thresholds, html + json-summary report                  |
-| Benchmarks                      | `vitest bench`, separate config, non-gating                                |
-| CI                              | macOS arm64 + Linux x64, package project only, no external services        |
+| Coverage                        | The repository-wide `vitest --coverage` run; no package-local config |
+| Benchmarks                      | Not part of this package |
+| CI                              | The repository workflows; no DuckDB-specific workflow |
 
 ### SQLLogicTest: not adopted, conventions borrowed
 
@@ -285,7 +266,7 @@ What is borrowed instead:
 - partial error-message matching (`assertSqlError` + `messageIncludes`);
 - deterministic ordering instead of result sorting;
 - a fault catalogue separate from the assertions that consume it
-  (`test/utils/Faults.ts`).
+  (`test/utils.ts`).
 
 If the package later grows a dialect-compliance suite, an optional adapter that
 feeds `.test`-style cases through `executeUnprepared` can be added then. It is
@@ -293,7 +274,7 @@ not worth the maintenance cost today.
 
 ## Fixtures and assertions
 
-`test/utils/Database.ts`:
+`test/utils.ts`:
 
 | Helper                                        | Result                                                        |
 | --------------------------------------------- | ------------------------------------------------------------- |
@@ -310,7 +291,7 @@ not worth the maintenance cost today.
 | `ensureQuack(connection)`                     | installs/loads the extension, fails loudly without network    |
 | `rawInstance()` / `rawConnectionOn(instance)` | two connections on one instance, for `CONNECT` scoping        |
 
-`test/utils/Assertions.ts`:
+`test/utils.ts`:
 
 | Helper                             | Purpose                                                         |
 | ---------------------------------- | --------------------------------------------------------------- |
@@ -327,17 +308,17 @@ not worth the maintenance cost today.
 it red as a demonstration: the test failed on an assertion (not on a missing
 module) while the function returned its input. TRAJS-8 moved the implementation
 to `src/DuckdbError.ts` because classification needs it before a message
-reaches a log line; `test/utils/Sql.ts` now re-exports it so fixtures and the
+reaches a log line; `test/utils.ts` now re-exports it so fixtures and the
 driver cannot drift.
 
 ## Fault matrix
 
-`test/integration/Remote.test.ts` and `test/integration/RemoteTls.test.ts`
+`test/Remote.test.ts` and `test/RemoteTls.test.ts`
 start a real Quack server through
-`test/utils/Quack.ts`; the extension is downloaded once on first use, which is
+`test/utils.ts`; the extension is downloaded once on first use, which is
 the only network dependency in the suite. The remaining rows below are faults.
 
-`test/utils/Faults.ts` triggers real errors on 2.0.1. Each row was verified
+`test/utils.ts` triggers real errors on 2.0.1. Each row was verified
 locally; the test iterates the whole table so a DuckDB upgrade that changes a
 category fails loudly.
 
@@ -384,43 +365,30 @@ Deliberately absent from the default set:
 - **Statement timeout** — 2.0.1 has no `statement_timeout` setting, so
   `StatementTimeoutError` is currently unreachable.
 
-## CI, coverage, benchmark
+## Running the suite
 
-`.github/workflows/duckdb.yml` is the gate for this line. The main `Check`
-workflow only triggers on `main` and the v4 release branches, so without this
-file PRs to `feat/duckdb` would have no CI at all.
+The package has no dedicated CI workflow and no package-local Vitest config.
+PRs run through the same workflows and the same root project matrix as every
+other package:
 
-- **Test matrix**: `macos-latest` (Apple silicon / arm64) and `ubuntu-latest`
-  (x64), because the bindings are native and can fail per platform.
-- **No external services**, no system DuckDB; dependencies are installed and
-  cached by the shared `./.github/actions/setup` action, which also pins Node.
-  `test/integration/ExternalDatabases.test.ts` skips unless
-  `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL` are set (see
-  `test/fixtures/external/docker-compose.yml`), so the gate never needs a
-  container runtime.
-- **Timeout**: 15 minutes per job. Package tests set `testTimeout: 15_000` and
-  `retry: 0`; a hang is a defect, not a flaky test.
-- **Coverage**: `pnpm --dir packages/sql/duckdb coverage`, uploaded as an
-  artifact. Current baseline is statements 88.18%, branches 79.92%, functions
-  91.91%, lines 88.95%; thresholds are 80/75/75/80. Raise them as behavior is
-  added — do not lower them to make a change pass.
-  `src/index.ts` is a generated barrel and is excluded.
-- **Documentation gates**: `test/docs/Examples.test.ts` requires every marked
-  `<!-- example: examples/<name>.ts -->` block in `README.md` and `docs/*.md` to
-  be byte-equal to that file and runnable; `test/docs/Links.test.ts` checks that
-  every relative documentation link resolves and is published;
-  `test/docs/Capabilities.test.ts` requires every supported or partial row in
-  `docs/CAPABILITIES.md` to cite an existing path and all
-  sixteen §10 upgrade checks to be present; `test/docs/Release.test.ts` asserts
+```sh
+pnpm vitest run --project @effect/sql-duckdb
+```
+
+- **No external services**, no system DuckDB: `@duckdb/node-api` ships prebuilt
+  native bindings, and `pnpm install` is the only setup step.
+  `test/ExternalDatabases.test.ts` skips unless `DUCKDB_POSTGRES_URL` /
+  `DUCKDB_MYSQL_URL` are set (see `test/fixtures/docker-compose.yml`),
+  so the default run never needs a container runtime.
+- **Timeouts** are the repository defaults; a hang is a defect, not a flaky
+  test, so the project does not raise them and does not retry.
+- **No timing assertions in the correctness suite.** The suite asserts counts
+  and values only, so a slow or instrumented runner cannot turn it red.
+- **Documentation gates**: `test/Capabilities.test.ts` requires every supported
+  or partial row in `docs/CAPABILITIES.md` to cite an existing path and all
+  sixteen §10 upgrade checks to be present; `test/Release.test.ts` asserts
   every package registration point and the changeset.
-- **No timing assertions in the correctness suite.** The Appender-versus-
-  prepared-`INSERT` comparison is measured by the benchmark and judged from its
-  numbers; the gate asserts counts and values only, so a slow or instrumented
-  runner cannot turn it red.
-- **Benchmark**: `pnpm --dir packages/sql/duckdb bench` runs with
-  `continue-on-error: true`. It reports Appender, multi-row `INSERT` and
-  `COPY TO` throughput, plus the parameterized read path in
-  `benchmark/Read.bench.ts`; it is never a merge gate.
+
 
 ## TDD playbook
 
@@ -429,25 +397,25 @@ file PRs to `feat/duckdb` would have no CI at all.
 1. Choose the layer from the table above.
 2. Write the smallest failing case in a `.test.ts` file. Use `it.effect` (or
    `it.layer` for a shared database) and the existing helpers.
-3. Run `pnpm --dir packages/sql/duckdb test` and **capture the output**. The
+3. Run `pnpm vitest run --project @effect/sql-duckdb` and **capture the output**. The
    failure must be a failed assertion or an expected `SqlError` mismatch —
    never a syntax error, a missing import, or a broken fixture.
 4. Implement the minimum. Do not weaken assertions, change fixture data or
    skip the case.
-5. Re-run the same command. Then run `coverage` once before opening the PR.
-6. Put the red output and the green output (or the CI run link) in the PR
-   description, one per acceptance criterion.
+5. Re-run the same command and `pnpm --dir packages/sql/duckdb check` before
+   opening the PR.
+6. Put the red output and the green output in the PR description, one per
+   acceptance criterion.
 
 ### Which file first
 
-| Work                            | First file                                                           | First command                          |
-| ------------------------------- | -------------------------------------------------------------------- | -------------------------------------- |
-| compiler / parameters (TRAJS-5) | `test/unit/Compiler.test.ts`                                         | `pnpm --dir packages/sql/duckdb test`  |
-| type codec (TRAJS-6)            | `test/unit/TypeCodec.test.ts` + `test/integration/TypeCodec.test.ts` | same                                   |
-| error classification (TRAJS-8)  | `test/integration/ErrorClassification.test.ts`                       | same                                   |
-| execution / streaming (TRAJS-7) | `test/integration/Streaming.test.ts`                                 | same                                   |
-| public type shape               | `typetest/DuckdbClient.tst.ts`                                       | `pnpm test-types`                      |
-| throughput                      | `benchmark/Throughput.bench.ts`                                      | `pnpm --dir packages/sql/duckdb bench` |
+| Work                            | First file                                                | First command                                  |
+| ------------------------------- | --------------------------------------------------------- | ---------------------------------------------- |
+| compiler / parameters (TRAJS-5) | `test/Compiler.test.ts`                                   | `pnpm vitest run --project @effect/sql-duckdb` |
+| type codec (TRAJS-6)            | `test/DuckdbTypeCodec.test.ts` + `test/TypeCodec.test.ts` | same                                           |
+| error classification (TRAJS-8)  | `test/ErrorClassification.test.ts`                        | same                                           |
+| execution / streaming (TRAJS-7) | `test/Streaming.test.ts`                                  | same                                           |
+| public type shape               | `typetest/DuckdbClient.tst.ts`                            | `pnpm test-types`                              |
 
 ### Example: first failing test per task
 
@@ -458,7 +426,7 @@ import { DuckdbClient } from "@effect/sql-duckdb"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Statement from "effect/sql/Statement"
-import { assertCompiled } from "../utils/index.ts"
+import { assertCompiled } from "./utils.ts"
 
 const compiler = DuckdbClient.makeCompiler()
 const sql = Statement.make(Effect.void as never, compiler, [], undefined)
@@ -474,7 +442,7 @@ Type codec (TRAJS-6):
 ```ts
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { assertColumnTypes, withClient } from "../utils/index.ts"
+import { assertColumnTypes, withClient } from "./utils.ts"
 
 it.effect("keeps BIGINT as bigint and LIST as an array", () =>
   withClient((client) =>
@@ -493,7 +461,7 @@ Error classification (TRAJS-8):
 ```ts
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { assertSqlError, captureFault, faults, withFileClient } from "../utils/index.ts"
+import { assertSqlError, captureFault, faults, withFileClient } from "./utils.ts"
 
 it.effect("classifies a duplicate key as a constraint failure", () =>
   withFileClient((client, database) =>
@@ -510,7 +478,7 @@ two entry points to test against.
 
 ## Templates
 
-`test/infrastructure/Templates.test.ts` contains three copyable shapes:
+`test/Templates.test.ts` contains three copyable shapes:
 
 1. `it.effect` unit case — no database, compile-only.
 2. `it.effect` scoped resource — `fileClient()` yielded directly, cleanup by scope.
@@ -523,12 +491,11 @@ All three pass with the current implementation and are type-checked by
 ## Known gaps
 
 - PostgreSQL and MySQL are opt-in: the tests run only with
-  `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL`. Everything else is embedded; TPC-H
-  at `sf = 0.01` remains the optional large-data path for benchmarks.
+  `DUCKDB_POSTGRES_URL` / `DUCKDB_MYSQL_URL`. Everything else is embedded.
 - No automatic retry: deliberate. If a test is flaky, fix the race instead of
   adding retries.
-- `test/utils/Faults.ts` does not cover Out of Memory, Not Implemented or
+- `test/utils.ts` does not cover Out of Memory, Not Implemented or
   Internal errors; the reasons and blockers are listed in the fault matrix, and
-  the message-level mapping is pinned by `test/unit/ErrorClassification.test.ts`.
+  the message-level mapping is pinned by `test/DuckdbError.test.ts`.
 - `StatementTimeoutError` cannot be reached from 2.0.1 because the engine has
   no statement timeout setting. Revisit when DuckDB adds one.
