@@ -7,9 +7,10 @@
  * streaming decoder in one ~1,100-line file. The audit (TRAJS-16, C1) split it
  * by responsibility: `DuckdbConnection.ts` owns one connection and its
  * prepared, unprepared and streaming paths, `DuckdbPool.ts` owns the leasing
- * strategies, and `internal/DuckdbSql.ts` / `internal/DuckdbAttach.ts` own SQL
- * text. These cases fail if the responsibilities drift back into one file, if a
- * moved entry point disappears, or if the barrel `src/index.ts` changes shape.
+ * strategies, and `internal/sql.ts` / `internal/attach.ts` own SQL text. These
+ * cases fail if the responsibilities drift back into one file, if a moved entry
+ * point disappears, if an internal module stops following the lowercase naming
+ * of the official drivers, or if the barrel `src/index.ts` changes shape.
  *
  * They read the sources and the module value instead of exercising SQL,
  * because the point is the file layout; the behavior of every moved function is
@@ -45,8 +46,8 @@ describe("DuckdbClient module split", () => {
         "DuckdbClient.ts",
         "DuckdbConnection.ts",
         "DuckdbPool.ts",
-        "internal/DuckdbSql.ts",
-        "internal/DuckdbAttach.ts"
+        "internal/sql.ts",
+        "internal/attach.ts"
       ]
     ) {
       assert.isTrue(await exists(relative), `src/${relative} must exist`)
@@ -71,9 +72,21 @@ describe("DuckdbClient module split", () => {
       assert.match(pool, new RegExp(`export (?:interface|type) ${name}\\b`))
     }
 
-    const sql = await readSource("internal/DuckdbSql.ts")
+    const sql = await readSource("internal/sql.ts")
     for (const name of ["sqlStringLiteral", "sqlIdentifier"]) {
       assert.match(sql, new RegExp(`export const ${name}\\b`))
+    }
+  })
+
+  it("names every internal module in lowercase camelCase like the official drivers", async () => {
+    const files = await fs.readdir(path.join(packageRoot, "src", "internal"))
+    for (const file of files) {
+      assert.match(
+        file,
+        /^[a-z][A-Za-z0-9]*\.ts$/,
+        `src/internal/${file} must use a lowercase camelCase module name (compare packages/sql/pg/src/internal)`
+      )
+      assert.isFalse(file.startsWith("Duckdb"), `src/internal/${file} must not repeat the package prefix`)
     }
   })
 

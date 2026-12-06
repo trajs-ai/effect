@@ -37,7 +37,7 @@ import * as Stream from "effect/Stream"
 import * as DuckdbError from "./DuckdbError.ts"
 import { DuckdbCodecError, encodeValue } from "./DuckdbTypeCodec.ts"
 import type { DuckdbResultRepresentation } from "./DuckdbTypeCodec.ts"
-import { extractStatements } from "./internal/DuckdbStatements.ts"
+import { extractStatements } from "./internal/statements.ts"
 
 /**
  * A `SqlConnection` that also reports whether a transaction is currently open.

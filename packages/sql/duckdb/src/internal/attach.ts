@@ -12,7 +12,7 @@
  * @internal
  * @since 4.0.0
  */
-import { sqlIdentifier, sqlStringLiteral } from "./DuckdbSql.ts"
+import { sqlIdentifier, sqlStringLiteral } from "./sql.ts"
 
 const ATTACH_TYPES: ReadonlySet<string> = new Set([
   "duckdb",
