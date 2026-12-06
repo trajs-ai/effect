@@ -1,5 +1,0 @@
----
-"@effect/sql-duckdb": patch
----
-
-Finish the error and type contracts for DuckDB 2.0.1. A duplicate key is now reported as `UniqueViolation` (with the constraint name when the engine exposes one, otherwise `unknown`) instead of a generic `ConstraintError`, both for `Constraint Error` and for a duplicate that surfaces at `COMMIT`. When the unprepared path cannot prepare a statement to read its parameter types, a value that needs one of those types now reports the engine's own error (for example a `SqlSyntaxError` for `SELEC ? AS d` with a `Date`) instead of masking it with `MissingType`. `DuckdbError` is now a `Data.TaggedError` and still only used as the `cause` of a `SqlError`, so cause printing is unchanged. The test-only `DuckdbTypeCodec.deduplicatedColumnNames` helper was removed: the driver's `DuckDBResultReader.deduplicatedColumnNames()` is the single implementation. `TYPES.md` now documents that `SqlClient.SafeIntegers` is ignored and `BIGINT` is always a `bigint` in `js`/`raw`, and the `as never` escapes around `jsToDuckDBValue` are gone.

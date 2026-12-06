@@ -6,7 +6,6 @@ import type * as Scope from "effect/Scope"
 import { SqlClient } from "effect/sql"
 import type { SqlError } from "effect/sql/SqlError"
 import { describe, expect, it } from "tstyche"
-import type { DuckdbAttachConfig } from "../src/internal/attach.ts"
 
 const program = Effect.service(DuckdbClient.DuckdbClient).pipe(Effect.asVoid)
 const sqlClient = Layer.succeed(SqlClient.SqlClient, {} as SqlClient.SqlClient)
@@ -85,6 +84,13 @@ describe("DuckdbClient", () => {
         options: { token: "secret", read_only: true }
       }]
     }
-    expect(config.attach).type.toBe<ReadonlyArray<DuckdbAttachConfig> | undefined>()
+    expect(config.attach).type.toBe<
+      ReadonlyArray<{
+        readonly alias: string
+        readonly url: string
+        readonly type?: "duckdb" | "sqlite" | "postgres" | "mysql" | "iceberg" | "delta" | "quack" | undefined
+        readonly options?: Readonly<Record<string, string | number | boolean>> | undefined
+      }> | undefined
+    >()
   })
 })

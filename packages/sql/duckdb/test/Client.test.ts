@@ -6,14 +6,22 @@ import { assert, describe, it } from "@effect/vitest"
 import { Config, Context, Effect, Layer } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
+import type { SqlError } from "effect/sql/SqlError"
 import * as Tracer from "effect/Tracer"
-import { instanceOptions } from "../src/internal/instance.ts"
 import { assertRows, assertSqlError, memoryClient, tempDatabase, withClient } from "./utils.ts"
 
 const databaseNames = (sql: SqlClient.Base) =>
   sql.unsafe<{ readonly database_name: string }>("select database_name from duckdb_databases()").pipe(
     Effect.map((rows) => rows.map((row) => row.database_name))
   )
+
+/** The instance settings a client actually opened with. */
+const settings = (
+  sql: SqlClient.Base
+): Effect.Effect<Record<string, string>, SqlError> =>
+  sql.unsafe<{ readonly name: string; readonly value: string }>(
+    "select name, value from duckdb_settings() where name in ('threads', 'access_mode', 'storage_compatibility_version')"
+  ).pipe(Effect.map((rows) => Object.fromEntries(rows.map((row) => [row.name, row.value]))))
 
 describe("client", () => {
   it.effect("runs a statement and reports a failure as a non-retryable SqlError", () =>
@@ -39,21 +47,67 @@ describe("client", () => {
       assertRows(yield* Context.get(configured, DuckdbClient.DuckdbClient)`select 3 as ok`, [{ ok: 3 }])
     }))
 
-  it.effect("normalizes the typed shortcuts into DuckDB instance options", () =>
-    Effect.sync(() => {
-      assert.deepStrictEqual(instanceOptions({}), {})
-      assert.deepStrictEqual(
-        instanceOptions({ threads: 2, readOnly: true, storageCompatibilityVersion: "v1.2.0" }),
-        { threads: "2", access_mode: "READ_ONLY", storage_compatibility_version: "v1.2.0" }
-      )
-      assert.deepStrictEqual(
-        instanceOptions({
+  it.effect("opens the instance with the requested thread count", () =>
+    Effect.gen(function*() {
+      yield* Effect.scoped(Effect.flatMap(
+        memoryClient({ threads: 2 }),
+        (client) => Effect.map(settings(client), (current) => assert.strictEqual(current["threads"], "2"))
+      ))
+    }))
+
+  it.effect("opens a file with the requested storage compatibility version", () =>
+    Effect.gen(function*() {
+      const database = yield* tempDatabase()
+      yield* Effect.scoped(Effect.flatMap(
+        memoryClient({ filename: database.filename, storageCompatibilityVersion: "v1.2.0" }),
+        (client) =>
+          Effect.map(
+            settings(client),
+            (current) => assert.strictEqual(current["storage_compatibility_version"], "v1.2.0")
+          )
+      ))
+    }))
+
+  it.effect("lets the typed settings override the raw options and keeps the other options", () =>
+    Effect.gen(function*() {
+      const database = yield* tempDatabase()
+      yield* Effect.scoped(Effect.flatMap(
+        memoryClient({
+          filename: database.filename,
           options: { threads: "8", access_mode: "READ_ONLY", memory_limit: "1GB" },
           threads: 2,
           readOnly: false
         }),
-        { threads: "2", access_mode: "READ_WRITE", memory_limit: "1GB" }
-      )
+        (client) =>
+          Effect.gen(function*() {
+            const current = yield* settings(client)
+            assert.strictEqual(current["threads"], "2")
+            assert.strictEqual(current["access_mode"], "read_write")
+            // `access_mode: "READ_ONLY"` in `options` would reject this insert.
+            yield* client`create table override_probe (id integer)`
+            yield* client`insert into override_probe values (1)`
+            assertRows(yield* client`select id from override_probe`, [{ id: 1 }])
+          })
+      ))
+    }))
+
+  it.effect("opens a file read-only and rejects writes with an AuthorizationError", () =>
+    Effect.gen(function*() {
+      const database = yield* tempDatabase()
+      yield* Effect.scoped(Effect.flatMap(
+        memoryClient({ filename: database.filename }),
+        (client) =>
+          Effect.gen(function*() {
+            yield* client`create table readonly_probe (id integer)`
+            yield* client`insert into readonly_probe values (${1})`
+          })
+      ))
+
+      const readOnly = yield* memoryClient({ filename: database.filename, readOnly: true })
+      assert.strictEqual((yield* settings(readOnly))["access_mode"], "read_only")
+      assertRows(yield* readOnly`select id from readonly_probe`, [{ id: 1 }])
+      const error = yield* readOnly`insert into readonly_probe values (${2})`.pipe(Effect.flip)
+      assertSqlError(error, { reason: "AuthorizationError", retryable: false })
     }))
 
   it.effect("pings at construction unless the initial ping is disabled", () =>
