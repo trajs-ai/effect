@@ -10,15 +10,22 @@
  * rendered as validated literals, because DuckDB does not accept parameters in
  * the `COPY` option list.
  *
+ * The target table is a compiler segment, so `transformQueryNames` applies on
+ * the client path. {@link copyFrom} takes a `DuckdbClient` rather than any
+ * `SqlClient`: the statement uses DuckDB syntax, so a client for another
+ * dialect must not compile it.
+ *
  * @stability unstable
  * @since 4.0.0
  */
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
-import type * as SqlClient from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { escapeIdentifier, escapeString } from "./DuckdbInsert.ts"
+import * as Statement from "effect/sql/Statement"
+import type { DuckdbClient } from "./DuckdbClient.ts"
+import { compilerOf } from "./internal/compiler.ts"
 import { compileAndRun } from "./internal/execute.ts"
+import { quoteString } from "./internal/sql.ts"
 
 /**
  * A file format `COPY ... FROM` understands.
@@ -104,18 +111,28 @@ const optionValue = (key: string, value: string | number | bigint | boolean): st
     return String(value)
   }
   if (typeof value === "bigint") return value.toString()
-  return escapeString(value)
+  return quoteString(value)
 }
 
 /**
  * Compiles a `COPY ... FROM` statement. The source path is a bind parameter,
  * so a path coming from user input cannot change the statement.
  *
+ * **Details**
+ *
+ * The table name is compiled as an identifier through `compiler`, so a client
+ * using `transformQueryNames` renames it like any other identifier. The
+ * default compiler applies no transform; pass the client's compiler via
+ * {@link copyFrom}.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const copyFromQuery = (options: DuckdbCopyFromOptions): DuckdbCopyStatement => {
+export const copyFromQuery = (
+  options: DuckdbCopyFromOptions,
+  compiler: Statement.Compiler = Statement.makeCompilerSqlite()
+): DuckdbCopyStatement => {
   if (options.from.length === 0) {
     return fail("EmptySource", "`from` must be a non-empty path or glob")
   }
@@ -149,21 +166,37 @@ export const copyFromQuery = (options: DuckdbCopyFromOptions): DuckdbCopyStateme
     }
   }
 
-  const optionsSql = clauses.length === 0 ? "" : ` (${clauses.join(", ")})`
-  return {
-    sql: `copy ${escapeIdentifier(options.table)} from ?${optionsSql}`,
-    params: [options.from]
+  const segments: Array<Statement.Segment> = [
+    Statement.literal("copy "),
+    Statement.identifier(options.table),
+    Statement.literal(" from "),
+    Statement.parameter(options.from)
+  ]
+  if (clauses.length > 0) {
+    segments.push(Statement.literal(` (${clauses.join(", ")})`))
   }
+
+  const [sql, params] = compiler.compile(Statement.fragment(segments), false)
+  return { sql, params }
 }
 
 /**
- * Executes {@link copyFromQuery} against the given client.
+ * Executes {@link copyFromQuery} against a DuckDB client.
+ *
+ * **Details**
+ *
+ * Only a `DuckdbClient` is accepted: the statement is DuckDB syntax and the
+ * client's compiler is what renders the target table. Passing a client for
+ * another dialect is a type error, and a value that was not created by
+ * `DuckdbClient.make` fails with a `SqlError` instead of running DuckDB SQL on
+ * it.
  *
  * @stability unstable
  * @category combinators
  * @since 4.0.0
  */
 export const copyFrom = (
-  client: SqlClient.SqlClient,
+  client: DuckdbClient,
   options: DuckdbCopyFromOptions
-): Effect.Effect<void, SqlError> => compileAndRun(client, "copyFrom", () => copyFromQuery(options)).pipe(Effect.asVoid)
+): Effect.Effect<void, SqlError> =>
+  compileAndRun(client, "copyFrom", () => copyFromQuery(options, compilerOf(client))).pipe(Effect.asVoid)

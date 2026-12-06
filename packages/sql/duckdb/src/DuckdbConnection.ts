@@ -47,15 +47,26 @@ import { extractStatements } from "./internal/statements.ts"
  * **Details**
  *
  * DuckDB has no API that reports whether a transaction is open, so this driver
- * adds no members to the generic `SqlConnection` contract: the Effect wrapper
- * that issued `BEGIN` owns the transaction, and the connection itself stays
- * unaware of it.
+ * adds no members to the generic `SqlConnection` contract that depend on
+ * transaction state: the Effect wrapper that issued `BEGIN` owns the
+ * transaction, and the connection itself stays unaware of it.
+ *
+ * `raw` is the native connection, exposed only so the appender can be created
+ * on the same connection the client leased (which is what makes an append part
+ * of the surrounding transaction). It is not part of the user-facing surface.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export type DuckdbConnection = Connection
+export interface DuckdbConnection extends Connection {
+  /**
+   * The native `@duckdb/node-api` connection behind this adapter.
+   *
+   * @internal
+   */
+  readonly raw: Duckdb.DuckDBConnection
+}
 
 /**
  * Opens one native connection and adapts it to the `SqlConnection` contract.
@@ -193,6 +204,7 @@ export const makeConnection = (
       )
 
     return identity<DuckdbConnection>({
+      raw,
       execute(sql, params, transformRows) {
         return Effect.map(run(sql, params), (reader) => readRows(reader, transformRows))
       },

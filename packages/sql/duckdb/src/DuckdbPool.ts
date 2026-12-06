@@ -223,7 +223,8 @@ const makeConnectionPool = (
       borrower: (f) => Pool.use(pool, (connection) => Effect.flatMap(reset(connection), f)),
       onCommitFailure: (connection) =>
         rollback(connection).pipe(
-          Effect.tapError(() => Pool.invalidate(pool, connection))
+          // The pool only ever holds connections this strategy opened.
+          Effect.tapError(() => Pool.invalidate(pool, connection as DuckdbConnection))
         )
     })
   })

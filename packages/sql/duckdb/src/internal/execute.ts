@@ -11,8 +11,23 @@
  * @since 4.0.0
  */
 import * as Effect from "effect/Effect"
-import type * as SqlClient from "effect/sql/SqlClient"
 import { SqlError, UnknownError } from "effect/sql/SqlError"
+
+/**
+ * The part of a SQL client that {@link compileAndRun} needs: running an
+ * already compiled statement. A `DuckdbClient` and a generic `SqlClient` both
+ * satisfy it, so the write helpers do not have to widen their client parameter
+ * just to reach `unsafe`.
+ *
+ * @internal
+ * @since 4.0.0
+ */
+export interface DuckdbStatementRunner {
+  readonly unsafe: <A extends object>(
+    sql: string,
+    params?: ReadonlyArray<unknown> | undefined
+  ) => Effect.Effect<ReadonlyArray<A>, SqlError>
+}
 
 /**
  * A SQL statement with its bind parameters.
@@ -33,7 +48,7 @@ export interface DuckdbCompiledStatement {
  * @since 4.0.0
  */
 export const compileAndRun = <A extends object = Readonly<Record<string, unknown>>>(
-  client: SqlClient.SqlClient,
+  client: DuckdbStatementRunner,
   operation: string,
   compile: () => DuckdbCompiledStatement
 ): Effect.Effect<ReadonlyArray<A>, SqlError> =>
