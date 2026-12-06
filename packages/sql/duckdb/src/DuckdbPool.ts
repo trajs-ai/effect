@@ -35,7 +35,7 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
-import type { SqlError } from "effect/sql/SqlError"
+import { SqlError, UnknownError } from "effect/sql/SqlError"
 import { makeConnection } from "./internal/connection.ts"
 import type { DuckdbConnection } from "./internal/connection.ts"
 import type { DuckdbResultRepresentation } from "./internal/representations.ts"
@@ -182,20 +182,28 @@ export const serializedConnections: DuckdbConnectionStrategy = (
  * There is no other health check, and the pool cannot make writes concurrent
  * on one file.
  *
- * The size is a constructor contract: a non-positive or non-integer size throws
- * when the strategy is built, before any client or Effect exists. Build the
- * strategy through this function rather than by hand to keep that check.
+ * The size is validated when the client builds its strategy, not when the
+ * strategy value is created: an invalid size fails with a non-retryable
+ * `SqlError` on the effect's error channel, like every other construction
+ * failure, instead of throwing before the Effect exists.
  *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const pooledConnections = (size: number): DuckdbConnectionStrategy => {
-  if (!Number.isInteger(size) || size < 1) {
-    throw new Error(`DuckdbClient: pool size must be a positive integer, received ${size}`)
-  }
-  return (instance, options) => makeConnectionPool(instance, size, options?.resultRepresentation ?? "js")
-}
+export const pooledConnections = (size: number): DuckdbConnectionStrategy =>
+  Number.isInteger(size) && size >= 1
+    ? (instance, options) => makeConnectionPool(instance, size, options?.resultRepresentation ?? "js")
+    : () =>
+      Effect.fail(
+        new SqlError({
+          reason: new UnknownError({
+            message: `DuckdbClient: pool size must be a positive integer, received ${size}`,
+            operation: "connect",
+            cause: undefined
+          })
+        })
+      )
 
 const makeConnectionPool = (
   instance: Duckdb.DuckDBInstance,
