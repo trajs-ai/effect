@@ -46,11 +46,11 @@ export class DuckdbCodecError extends Data.TaggedError("DuckdbCodecError")<{
 }> {}
 
 const invalid = (message: string): never => {
-  throw new DuckdbCodecError({ message: `DuckdbTypeCodec: ${message}`, reason: "InvalidValue" })
+  throw new DuckdbCodecError({ message: `DuckdbClient: ${message}`, reason: "InvalidValue" })
 }
 
 const unsupported = (message: string): never => {
-  throw new DuckdbCodecError({ message: `DuckdbTypeCodec: ${message}`, reason: "UnsupportedType" })
+  throw new DuckdbCodecError({ message: `DuckdbClient: ${message}`, reason: "UnsupportedType" })
 }
 
 const typeName = (type: Duckdb.DuckDBType): string => type.toString()
@@ -93,20 +93,25 @@ const wrapperClasses: ReadonlyArray<Function> = [
 
 const isDuckDBWrapper = (value: unknown): boolean => wrapperClasses.some((Wrapper) => value instanceof Wrapper)
 
+// The 64-bit and 128-bit bounds do not survive a JS number, so they stay
+// decimal strings; the narrower ones are exact as number literals.
 const integerRanges: Readonly<Record<number, { readonly min: bigint; readonly max: bigint }>> = {
-  [Duckdb.DuckDBTypeId.TINYINT]: { min: -BigInt("128"), max: BigInt("127") },
-  [Duckdb.DuckDBTypeId.SMALLINT]: { min: -BigInt("32768"), max: BigInt("32767") },
-  [Duckdb.DuckDBTypeId.INTEGER]: { min: -BigInt("2147483648"), max: BigInt("2147483647") },
-  [Duckdb.DuckDBTypeId.BIGINT]: { min: -BigInt("9223372036854775808"), max: BigInt("9223372036854775807") },
-  [Duckdb.DuckDBTypeId.UTINYINT]: { min: BigInt("0"), max: BigInt("255") },
-  [Duckdb.DuckDBTypeId.USMALLINT]: { min: BigInt("0"), max: BigInt("65535") },
-  [Duckdb.DuckDBTypeId.UINTEGER]: { min: BigInt("0"), max: BigInt("4294967295") },
-  [Duckdb.DuckDBTypeId.UBIGINT]: { min: BigInt("0"), max: BigInt("18446744073709551615") },
+  [Duckdb.DuckDBTypeId.TINYINT]: { min: BigInt(-128), max: BigInt(127) },
+  [Duckdb.DuckDBTypeId.SMALLINT]: { min: BigInt(-32_768), max: BigInt(32_767) },
+  [Duckdb.DuckDBTypeId.INTEGER]: { min: BigInt(-2_147_483_648), max: BigInt(2_147_483_647) },
+  [Duckdb.DuckDBTypeId.BIGINT]: {
+    min: -BigInt("9223372036854775808"),
+    max: BigInt("9223372036854775807")
+  },
+  [Duckdb.DuckDBTypeId.UTINYINT]: { min: BigInt(0), max: BigInt(255) },
+  [Duckdb.DuckDBTypeId.USMALLINT]: { min: BigInt(0), max: BigInt(65_535) },
+  [Duckdb.DuckDBTypeId.UINTEGER]: { min: BigInt(0), max: BigInt(4_294_967_295) },
+  [Duckdb.DuckDBTypeId.UBIGINT]: { min: BigInt(0), max: BigInt("18446744073709551615") },
   [Duckdb.DuckDBTypeId.HUGEINT]: {
     min: -BigInt("170141183460469231731687303715884105728"),
     max: BigInt("170141183460469231731687303715884105727")
   },
-  [Duckdb.DuckDBTypeId.UHUGEINT]: { min: BigInt("0"), max: BigInt("340282366920938463463374607431768211455") }
+  [Duckdb.DuckDBTypeId.UHUGEINT]: { min: BigInt(0), max: BigInt("340282366920938463463374607431768211455") }
 }
 
 const integerLike = (value: unknown, name: string): bigint => {
@@ -126,7 +131,7 @@ const encodeInteger = (value: unknown, type: Duckdb.DuckDBType): Duckdb.DuckDBVa
   if (range === undefined) return unsupported(`No integer range for ${name}`)
   const integer = integerLike(value, name)
   if (integer < range.min || integer > range.max) {
-    return invalid(`${name} is out of range for ${String(integer)}`)
+    return invalid(`${name} is out of range for ${integer}`)
   }
   // 32-bit and narrower values fit a JS number exactly; 64-bit and wider keep
   // the bigint so precision survives the bind.
@@ -140,9 +145,9 @@ const encodeInteger = (value: unknown, type: Duckdb.DuckDBType): Duckdb.DuckDBVa
 
 const decimalScaled = (value: unknown, width: number, scale: number): bigint => {
   if (typeof value === "bigint") {
-    const digits = value < BigInt("0") ? -value : value
+    const digits = value < BigInt(0) ? -value : value
     if (digits.toString().length > width) {
-      return invalid(`DECIMAL(${width},${scale}): ${String(value)} exceeds the precision`)
+      return invalid(`DECIMAL(${width},${scale}): ${value} exceeds the precision`)
     }
     return value
   }
@@ -189,9 +194,9 @@ const timeMicros = (value: unknown): bigint => {
   if (hours > 23 || minutes > 59 || seconds > 59) {
     return invalid(`TIME: ${JSON.stringify(value)} is out of range`)
   }
-  return BigInt(hours) * BigInt("3600000000") +
-    BigInt(minutes) * BigInt("60000000") +
-    BigInt(seconds) * BigInt("1000000") +
+  return BigInt(hours) * BigInt(3_600_000_000) +
+    BigInt(minutes) * BigInt(60_000_000) +
+    BigInt(seconds) * BigInt(1_000_000) +
     BigInt(fraction.padEnd(6, "0"))
 }
 
@@ -333,7 +338,7 @@ const encodeTyped = (value: unknown, type: Duckdb.DuckDBType): Duckdb.DuckDBValu
     case Duckdb.DuckDBTypeId.TIME:
       return Duckdb.timeValue(timeMicros(value))
     case Duckdb.DuckDBTypeId.TIME_NS:
-      return Duckdb.timeNSValue(timeMicros(value) * BigInt("1000"))
+      return Duckdb.timeNSValue(timeMicros(value) * BigInt(1_000))
     case Duckdb.DuckDBTypeId.INTERVAL: {
       if (value === null || typeof value !== "object") {
         return invalid(`${name}: expected an object with months, days and micros`)
@@ -341,7 +346,7 @@ const encodeTyped = (value: unknown, type: Duckdb.DuckDBType): Duckdb.DuckDBValu
       const interval = value as { readonly months?: unknown; readonly days?: unknown; readonly micros?: unknown }
       const months = integerLike(interval.months ?? 0, `${name} months`)
       const days = integerLike(interval.days ?? 0, `${name} days`)
-      const micros = integerLike(interval.micros ?? BigInt("0"), `${name} micros`)
+      const micros = integerLike(interval.micros ?? BigInt(0), `${name} micros`)
       return Duckdb.intervalValue(Number(months), Number(days), micros)
     }
     case Duckdb.DuckDBTypeId.UUID: {
@@ -411,7 +416,7 @@ export const encodeValue = (value: unknown, type?: Duckdb.DuckDBType): Duckdb.Du
   if (type === undefined) {
     if (inferValueType(value) !== undefined) return value as Duckdb.DuckDBValue
     throw new DuckdbCodecError({
-      message: `DuckdbTypeCodec: ${
+      message: `DuckdbClient: ${
         describeValue(value)
       } requires an explicit DuckDB type; declare the column type or cast the parameter`,
       reason: "MissingType"

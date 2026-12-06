@@ -318,7 +318,7 @@ export const make = (
                 )
               }
               if (options.disableInitialPing !== true) {
-                yield* connection.executeUnprepared("SELECT 1", [], undefined)
+                yield* connection.executeUnprepared("select 1", [], undefined)
               }
             })
           )

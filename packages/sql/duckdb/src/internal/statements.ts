@@ -21,6 +21,7 @@
 
 import type * as Duckdb from "@duckdb/node-api"
 import * as Effect from "effect/Effect"
+import { SqlError, SqlSyntaxError } from "effect/sql/SqlError"
 
 /**
  * Extracts the statements DuckDB's parser sees in `sql`.
@@ -42,3 +43,27 @@ export const extractStatements = (
       () => undefined
     )
   )
+
+/**
+ * The error a compiled statement gets when its text parses as more than one
+ * SQL statement.
+ *
+ * **Details**
+ *
+ * `SqlClient` promises one statement per prepared execution, so a script must
+ * go through the unprepared path, which returns only the last result. Refusing
+ * the call keeps a script from silently discarding the earlier results.
+ *
+ * @internal
+ * @since 4.0.0
+ */
+export const multipleStatementsError = (sql: string): SqlError =>
+  new SqlError({
+    reason: new SqlSyntaxError({
+      message: "DuckdbClient: a statement cannot contain multiple SQL statements. " +
+        "Run the script through executeUnprepared (`sql.unsafe(...).unprepared`) or execute each statement separately. " +
+        `Received: ${sql.length > 160 ? `${sql.slice(0, 157)}...` : sql}`,
+      cause: undefined,
+      operation: "execute"
+    })
+  })

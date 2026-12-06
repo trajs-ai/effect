@@ -367,7 +367,7 @@ describe("DuckdbMigrator", () => {
         const content = dump.content
 
         assert.isTrue(
-          content.includes(`CREATE SCHEMA IF NOT EXISTS "app";`),
+          content.includes(`create schema if not exists "app";`),
           "nested schema is created before its objects"
         )
         assert.isTrue(content.includes("CREATE TABLE app."), "table DDL comes from the catalog")
@@ -375,12 +375,12 @@ describe("DuckdbMigrator", () => {
         assert.isTrue(content.includes("CREATE INDEX users_name ON app."), "index DDL comes from the catalog")
         assert.isTrue(content.includes(`CREATE SEQUENCE "app"."counter"`), "sequence DDL is requalified")
         assert.isTrue(
-          content.indexOf(`CREATE SCHEMA IF NOT EXISTS "app";`) < content.indexOf("CREATE TABLE app."),
+          content.indexOf(`create schema if not exists "app";`) < content.indexOf("CREATE TABLE app."),
           "the schema precedes the objects that live in it"
         )
         assert.isTrue(
           content.includes(
-            `INSERT INTO "effect_sql_migrations" ("migration_id", "name", "created_at") VALUES (1, 'app', TIMESTAMP '`
+            `insert into "effect_sql_migrations" ("migration_id", "name", "created_at") values (1, 'app', timestamp '`
           ),
           "the applied migrations are part of the dump"
         )
@@ -410,7 +410,7 @@ describe("DuckdbMigrator", () => {
         const content = files[0].content
         assert.isTrue(content.includes(`CREATE TABLE "Order Items"`), "mixed-case table keeps its name")
         assert.isTrue(
-          content.includes(`INSERT INTO "Applied Migrations"`),
+          content.includes(`insert into "Applied Migrations"`),
           "the configured migrations table is quoted"
         )
       })

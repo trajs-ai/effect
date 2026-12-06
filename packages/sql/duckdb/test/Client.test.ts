@@ -7,6 +7,8 @@ import type * as Client from "effect/sql/SqlClient"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { DuckdbConnection } from "../src/internal/connection.ts"
+import { rawInstance, withClient } from "./utils.ts"
 
 const makeClient = (options: DuckdbClient.DuckdbClientConfig = {}) =>
   DuckdbClient.make({ filename: ":memory:", ...options }).pipe(Effect.provide(Reactivity.layer))
@@ -95,10 +97,45 @@ describe("Client", () => {
       ])
     }))
 
-  it("rejects an invalid pool size when the strategy is built", () => {
-    assert.throws(() => DuckdbPool.pooledConnections(0), /positive integer/)
-    assert.throws(() => DuckdbPool.pooledConnections(1.5), /positive integer/)
-  })
+  it.effect("reports an invalid pool size on the typed error channel", () =>
+    Effect.gen(function*() {
+      for (const size of [0, -1, 1.5, Number.NaN]) {
+        const error = yield* withClient(
+          (client) => Effect.asVoid(client`select 1 as value`),
+          { connectionStrategy: DuckdbPool.pooledConnections(size) }
+        ).pipe(Effect.flip)
+        assert.strictEqual(error._tag, "SqlError")
+        assert.strictEqual(error.reason._tag, "UnknownError")
+        assert.include((error.reason as { readonly message: string }).message, "pool size must be a positive integer")
+        assert.isFalse((error.reason as { readonly isRetryable: boolean }).isRetryable)
+      }
+    }))
+
+  it.effect("does not surface the core connection-poison message", () =>
+    Effect.gen(function*() {
+      const instance = yield* rawInstance()
+      const provider = yield* DuckdbPool.serializedConnections(instance)
+      const onCommitFailure = provider.onCommitFailure
+      if (onCommitFailure === undefined) {
+        return yield* Effect.die("serializedConnections must provide onCommitFailure")
+      }
+      // The serialized strategy holds its only permit for the connection's
+      // scope, so the poisoning happens inside a nested scope that ends before
+      // the next lease is attempted.
+      yield* Effect.scoped(
+        Effect.gen(function*() {
+          const connection = (yield* provider.acquirer) as DuckdbConnection
+          // A disconnected connection makes both the cleanup ROLLBACK and the
+          // retry that gates the next lease fail, which is what poisons it.
+          connection.raw.disconnectSync()
+          yield* Effect.ignore(onCommitFailure(connection))
+        })
+      )
+      const error = yield* Effect.flip(provider.acquirer)
+      const message = (error.reason as { readonly message?: string }).message ?? ""
+      assert.include(message, "DuckdbClient:")
+      assert.isFalse(message.includes("SQLite"), `the user must not see the core SQLite brand: ${message}`)
+    }))
 
   it.effect("reuses one instance per path and closes it when the client ends", () =>
     Effect.gen(function*() {

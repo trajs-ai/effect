@@ -35,10 +35,10 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import * as Client from "effect/sql/SqlClient"
 import type { Acquirer, Borrower, Connection } from "effect/sql/SqlConnection"
-import type { SqlError } from "effect/sql/SqlError"
+import { ConnectionError, SqlError, UnknownError } from "effect/sql/SqlError"
 import { makeConnection } from "./internal/connection.ts"
 import type { DuckdbConnection } from "./internal/connection.ts"
-import type { DuckdbResultRepresentation } from "./internal/representation.ts"
+import type { DuckdbResultRepresentation } from "./internal/representations.ts"
 
 /**
  * The connection leasing and transaction-recovery facilities a DuckDB client
@@ -98,8 +98,33 @@ export interface DuckdbConnectionStrategyOptions {
 }
 
 /**
+ * The core acquirer reused by {@link serializedConnections} describes a
+ * connection it had to poison as a "SQLite" connection. DuckDB users must not
+ * see another driver's brand, so the same failure is re-labelled here with the
+ * driver's own message and the core cause is preserved.
+ */
+const CORE_POISON_MESSAGE = "SQLite connection cannot be reused after failed COMMIT cleanup"
+
+const relabelPoison = (error: SqlError): SqlError => {
+  const reason = error.reason
+  if (reason._tag !== "ConnectionError" || reason.message === undefined) {
+    return error
+  }
+  if (!reason.message.includes(CORE_POISON_MESSAGE)) {
+    return error
+  }
+  return new SqlError({
+    reason: new ConnectionError({
+      message: "DuckdbClient: the connection cannot be reused after a failed COMMIT cleanup",
+      operation: reason.operation,
+      cause: reason.cause
+    })
+  })
+}
+
+/**
  * Whether a failed statement is DuckDB's answer for "there was no transaction
- * to end". `ROLLBACK` is the only transaction-state probe the engine offers, so
+ * to end". `rollback` is the only transaction-state probe the engine offers, so
  * the cleanup runs it and accepts this result.
  */
 const isNoTransactionActive = (error: SqlError): boolean => {
@@ -113,7 +138,7 @@ const isNoTransactionActive = (error: SqlError): boolean => {
 }
 
 const rollback = (connection: Connection): Effect.Effect<void, SqlError> =>
-  connection.executeUnprepared("ROLLBACK", [], undefined).pipe(
+  connection.executeUnprepared("rollback", [], undefined).pipe(
     Effect.asVoid,
     Effect.catchIf(isNoTransactionActive, () => Effect.void)
   )
@@ -150,10 +175,13 @@ export const serializedConnections: DuckdbConnectionStrategy = (
     })
 
     return identity<DuckdbConnectionProvider>({
-      acquirer: acquirers.acquirer,
-      borrower: acquirers.borrower,
-      transactionAcquirer: acquirers.transactionAcquirer,
-      onCommitFailure: acquirers.onCommitFailure
+      acquirer: acquirers.acquirer.pipe(Effect.mapError(relabelPoison)),
+      borrower: (f) =>
+        acquirers.borrower(f).pipe(
+          Effect.mapError((error) => error instanceof SqlError ? relabelPoison(error) : error)
+        ),
+      transactionAcquirer: acquirers.transactionAcquirer.pipe(Effect.mapError(relabelPoison)),
+      onCommitFailure: (connection) => acquirers.onCommitFailure(connection).pipe(Effect.mapError(relabelPoison))
     })
   })
 
@@ -182,20 +210,28 @@ export const serializedConnections: DuckdbConnectionStrategy = (
  * There is no other health check, and the pool cannot make writes concurrent
  * on one file.
  *
- * The size is a constructor contract: a non-positive or non-integer size throws
- * when the strategy is built, before any client or Effect exists. Build the
- * strategy through this function rather than by hand to keep that check.
+ * The size is validated when the client builds its strategy, not when the
+ * strategy value is created: an invalid size fails with a non-retryable
+ * `SqlError` on the effect's error channel, like every other construction
+ * failure, instead of throwing before the Effect exists.
  *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const pooledConnections = (size: number): DuckdbConnectionStrategy => {
-  if (!Number.isInteger(size) || size < 1) {
-    throw new Error(`DuckdbClient: pool size must be a positive integer, received ${size}`)
-  }
-  return (instance, options) => makeConnectionPool(instance, size, options?.resultRepresentation ?? "js")
-}
+export const pooledConnections = (size: number): DuckdbConnectionStrategy =>
+  Number.isInteger(size) && size >= 1
+    ? (instance, options) => makeConnectionPool(instance, size, options?.resultRepresentation ?? "js")
+    : () =>
+      Effect.fail(
+        new SqlError({
+          reason: new UnknownError({
+            message: `DuckdbClient: pool size must be a positive integer, received ${size}`,
+            operation: "connect",
+            cause: undefined
+          })
+        })
+      )
 
 const makeConnectionPool = (
   instance: Duckdb.DuckDBInstance,
