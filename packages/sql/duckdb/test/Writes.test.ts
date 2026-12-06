@@ -6,10 +6,10 @@ import { DuckdbAppenderError } from "@effect/sql-duckdb/DuckdbAppender"
 import { DuckdbInsertError } from "@effect/sql-duckdb/DuckdbInsert"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import * as Tracer from "effect/Tracer"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { copyFromQuery, DuckdbCopyError } from "../src/internal/copy.ts"
-import { assertRows, countRows, withClient, withFileClient } from "./utils.ts"
+import { assertRows, countRows, memoryClient, tempDatabase, withClient, withFileClient } from "./utils.ts"
 
 const captureInsertError = (f: () => unknown): DuckdbInsertError => {
   try {
@@ -21,15 +21,23 @@ const captureInsertError = (f: () => unknown): DuckdbInsertError => {
   throw new Error("expected DuckdbInsertError")
 }
 
-const captureCopyError = (f: () => unknown): DuckdbCopyError => {
-  try {
-    f()
-  } catch (error) {
-    if (error instanceof DuckdbCopyError) return error
-    throw error
-  }
-  throw new Error("expected DuckdbCopyError")
-}
+/** The `reason` of the `DuckdbCopyError` a `copyFrom` call wraps in its `SqlError`. */
+const copyFailure = (
+  client: Parameters<typeof DuckdbCopy.copyFrom>[0],
+  options: Parameters<typeof DuckdbCopy.copyFrom>[1]
+): Effect.Effect<string> =>
+  DuckdbCopy.copyFrom(client, options).pipe(
+    Effect.matchEffect({
+      onFailure: (error) =>
+        Effect.sync(() => {
+          assert.strictEqual(error._tag, "SqlError")
+          const cause = error.reason.cause as { readonly _tag?: string; readonly reason?: string }
+          assert.strictEqual(cause._tag, "DuckdbCopyError")
+          return cause.reason ?? ""
+        }),
+      onSuccess: () => Effect.die("expected copyFrom to fail")
+    })
+  )
 
 describe("insertQuery", () => {
   it.effect("inserts multiple rows in one statement and returns the RETURNING projection", () =>
@@ -173,23 +181,44 @@ describe("copyFrom", () => {
       })
     ))
 
-  it("quotes the target and rejects invalid sources and options", () => {
-    assert.strictEqual(
-      copyFromQuery({ table: "main.people", from: "/tmp/in.csv", format: "csv" }).sql,
-      `copy "main"."people" from ? (format csv)`
-    )
-    assert.strictEqual(captureCopyError(() => copyFromQuery({ table: "t", from: "" })).reason, "EmptySource")
-    assert.strictEqual(
-      captureCopyError(() =>
-        copyFromQuery({ table: "t", from: "/tmp/in.csv", options: { "delim; drop table t; --": ";" } })
-      ).reason,
-      "InvalidOption"
-    )
-    assert.strictEqual(
-      captureCopyError(() => copyFromQuery({ table: "t", from: "/tmp/in.csv", format: "exe" as never })).reason,
-      "InvalidFormat"
-    )
-  })
+  it.effect("quotes the target, binds the path and rejects invalid sources and options", () =>
+    Effect.gen(function*() {
+      const database = yield* tempDatabase()
+      const client = yield* memoryClient({ filename: database.filename })
+      yield* client`create table main.people (id integer, name varchar)`
+      const file = join(database.directory, "in.csv")
+      yield* Effect.promise(() => writeFile(file, "id,name\n1,Ada\n"))
+
+      const spans: Array<Tracer.NativeSpan> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          return span
+        }
+      })
+      yield* DuckdbCopy.copyFrom(client, { table: "main.people", from: file, format: "csv", header: true }).pipe(
+        Effect.withTracer(tracer)
+      )
+      const span = spans.find((candidate) => candidate.attributes.has("db.query.text"))
+      assert.ok(span, "expected a span carrying db.query.text")
+      assert.strictEqual(
+        span.attributes.get("db.query.text"),
+        `copy "main"."people" from ? (format csv, header true)`
+      )
+      assertRows(yield* client`select id, name from main.people`, [{ id: 1, name: "Ada" }])
+
+      assert.strictEqual(yield* copyFailure(client, { table: "t", from: "" }), "EmptySource")
+      assert.strictEqual(yield* copyFailure(client, { table: "", from: file }), "InvalidOption")
+      assert.strictEqual(
+        yield* copyFailure(client, { table: "t", from: file, options: { "delim; drop table t; --": ";" } }),
+        "InvalidOption"
+      )
+      assert.strictEqual(
+        yield* copyFailure(client, { table: "t", from: file, format: "exe" as never }),
+        "InvalidFormat"
+      )
+    }))
 })
 
 describe("withAppender", () => {

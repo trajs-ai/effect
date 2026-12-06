@@ -1,72 +1,81 @@
 /**
  * Template compilation and statement execution: placeholders, identifiers,
  * parameter types, prepared versus unprepared execution and statement
- * boundaries.
+ * boundaries. Every statement is compiled and executed through a real
+ * `DuckdbClient`.
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import * as Statement from "effect/sql/Statement"
-import { makeCompiler } from "../src/internal/compiler.ts"
 import { assertRows, assertSqlError, withClient } from "./utils.ts"
 
-const compilerFor = (transform?: (name: string) => string) =>
-  Statement.make(Effect.void as never, makeCompiler(transform), [], undefined)
-
-const sql = compilerFor()
-
-describe("compiler", () => {
+describe("statement compilation", () => {
   it.effect("uses ? as the canonical placeholder and keeps every bind in template order", () =>
-    Effect.sync(() => {
-      assert.deepStrictEqual(
-        sql`select ${1} as first, ${"two"} as second, ${true} as third, ${1} as again`.compile(),
-        ["select ? as first, ? as second, ? as third, ? as again", [1, "two", true, 1]]
-      )
-      assert.deepStrictEqual(sql.unsafe("select $1 as a, $2 as b", [1, 2]).compile(), [
-        "select $1 as a, $2 as b",
-        [1, 2]
-      ])
-      assert.deepStrictEqual(sql.unsafe("select $name as a", [7]).compile(), ["select $name as a", [7]])
-    }))
+    withClient((client) =>
+      Effect.sync(() => {
+        assert.deepStrictEqual(
+          client`select ${1} as first, ${"two"} as second, ${true} as third, ${1} as again`.compile(),
+          ["select ? as first, ? as second, ? as third, ? as again", [1, "two", true, 1]]
+        )
+        assert.deepStrictEqual(client.unsafe("select $1 as a, $2 as b", [1, 2]).compile(), [
+          "select $1 as a, $2 as b",
+          [1, 2]
+        ])
+        assert.deepStrictEqual(client.unsafe("select $name as a", [7]).compile(), ["select $name as a", [7]])
+      })
+    ))
 
-  it.effect("quotes identifiers per dot segment and applies the name transform", () =>
-    Effect.sync(() => {
-      assert.deepStrictEqual(
-        sql`select ${sql(`weird"name`)} from ${sql("app.MixedCase")}`.compile(),
-        [`select "weird""name" from "app"."MixedCase"`, []]
-      )
-      const transformed = compilerFor((name) => `t_${name}`)
-      assert.deepStrictEqual(transformed`select ${transformed("name")}`.compile(), [`select "t_name"`, []])
-      assert.deepStrictEqual(transformed`select ${transformed("name")}`.compile(true), [`select "name"`, []])
-    }))
+  it.effect("quotes identifiers per dot segment", () =>
+    withClient((client) =>
+      Effect.sync(() => {
+        assert.deepStrictEqual(
+          client`select ${client(`weird"name`)} from ${client("app.MixedCase")}`.compile(),
+          [`select "weird""name" from "app"."MixedCase"`, []]
+        )
+      })
+    ))
+
+  it.effect("applies the query-name transform unless the raw SQL is requested", () =>
+    withClient(
+      (client) =>
+        Effect.sync(() => {
+          assert.deepStrictEqual(client`select ${client("name")}`.compile(), [`select "t_name"`, []])
+          assert.deepStrictEqual(client`select ${client("name")}`.compile(true), [`select "name"`, []])
+        }),
+      { transformQueryNames: (name) => `t_${name}` }
+    ))
 
   it.effect("expands the shared insert, update, updateValues and in helpers", () =>
-    Effect.sync(() => {
-      assert.deepStrictEqual(
-        sql`insert into ${sql("people")} ${sql.insert([{ id: 1, name: "Ada" }, { id: 2, name: "Bob" }])}`.compile(),
-        [`insert into "people" ("id","name") VALUES (?,?),(?,?)`, [1, "Ada", 2, "Bob"]]
-      )
-      assert.deepStrictEqual(
-        sql`update ${sql("people")} set ${sql.update({ name: "Ada", score: 9.5 })} where id = ${1}`.compile(),
-        [`update "people" set "name" = ?, "score" = ? where id = ?`, ["Ada", 9.5, 1]]
-      )
-      assert.deepStrictEqual(
-        sql`update ${sql("people")} set name = changes.name from ${
-          sql.updateValues([{ id: 1, name: "Ada" }], "changes")
-        } where people.id = changes.id`.compile(),
-        [
-          `update "people" set name = changes.name from (values (?,?)) AS "changes"("id","name") where people.id = changes.id`,
-          [1, "Ada"]
-        ]
-      )
-      assert.deepStrictEqual(
-        sql`select * from people where id in ${sql.in([1, 2])}`.compile(),
-        ["select * from people where id in (?,?)", [1, 2]]
-      )
-      assert.deepStrictEqual(
-        sql`select * from people where id in ${sql.in([])}`.compile(),
-        ["select * from people where id in (SELECT NULL WHERE 1=0)", []]
-      )
-    }))
+    withClient((client) =>
+      Effect.sync(() => {
+        assert.deepStrictEqual(
+          client`insert into ${client("people")} ${client.insert([{ id: 1, name: "Ada" }, { id: 2, name: "Bob" }])}`
+            .compile(),
+          [`insert into "people" ("id","name") VALUES (?,?),(?,?)`, [1, "Ada", 2, "Bob"]]
+        )
+        assert.deepStrictEqual(
+          client`update ${client("people")} set ${client.update({ name: "Ada", score: 9.5 })} where id = ${1}`
+            .compile(),
+          [`update "people" set "name" = ?, "score" = ? where id = ?`, ["Ada", 9.5, 1]]
+        )
+        assert.deepStrictEqual(
+          client`update ${client("people")} set name = changes.name from ${
+            client.updateValues([{ id: 1, name: "Ada" }], "changes")
+          } where people.id = changes.id`.compile(),
+          [
+            `update "people" set name = changes.name from (values (?,?)) AS "changes"("id","name") where people.id = changes.id`,
+            [1, "Ada"]
+          ]
+        )
+        assert.deepStrictEqual(
+          client`select * from people where id in ${client.in([1, 2])}`.compile(),
+          ["select * from people where id in (?,?)", [1, 2]]
+        )
+        assert.deepStrictEqual(
+          client`select * from people where id in ${client.in([])}`.compile(),
+          ["select * from people where id in (SELECT NULL WHERE 1=0)", []]
+        )
+      })
+    ))
 })
 
 describe("execution", () => {
@@ -106,6 +115,22 @@ describe("execution", () => {
             string_value: "VARCHAR"
           }]
         )
+      })
+    ))
+
+  it.effect("runs updateValues as an update ... from and an empty in list as no match", () =>
+    withClient((client) =>
+      Effect.gen(function*() {
+        yield* client`create table people (id integer, name varchar)`
+        yield* client`insert into people values (1, 'Ada'), (2, 'Bob')`
+        yield* client`update people set name = changes.name from ${
+          client.updateValues([{ id: 1, name: "Grace" }], "changes")
+        } where people.id = changes.id`
+        assertRows(yield* client`select id, name from people order by id`, [
+          { id: 1, name: "Grace" },
+          { id: 2, name: "Bob" }
+        ])
+        assertRows(yield* client`select id from people where id in ${client.in([])}`, [])
       })
     ))
 
@@ -166,12 +191,10 @@ describe("execution", () => {
         yield* client`create table finance.reports.q1 (amount integer)`
         yield* client`insert into finance.reports.q1 values (${5}), (${7})`
 
-        const qualified = client`select amount from ${client("memory.finance.reports.q1")} order by amount`
-        assert.deepStrictEqual(
-          qualified.compile(),
-          [`select amount from "memory"."finance"."reports"."q1" order by amount`, []]
-        )
-        assertRows(yield* qualified, [{ amount: 5 }, { amount: 7 }])
+        assertRows(yield* client`select amount from ${client("memory.finance.reports.q1")} order by amount`, [
+          { amount: 5 },
+          { amount: 7 }
+        ])
       })
     ))
 })
