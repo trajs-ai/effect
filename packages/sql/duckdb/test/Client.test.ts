@@ -105,8 +105,7 @@ describe("client", () => {
           )
           yield* first.unsafe(`attach '${side}' as side_db`)
 
-          // The second client for the same path shares the instance, so it sees
-          // the catalog the first one attached.
+          // The second client for the same path shares the instance, so it sees the attached catalog.
           const second = Context.get(
             yield* Layer.build(DuckdbClient.layer({ filename: database.filename })),
             DuckdbClient.DuckdbClient

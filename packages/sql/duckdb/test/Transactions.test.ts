@@ -61,8 +61,7 @@ describe("transactions", () => {
         yield* client.withTransaction(Effect.gen(function*() {
           yield* client`insert into tx values (1)`
           yield* client.withTransaction(client`insert into tx values (2)`)
-          // A joined transaction has not committed: another connection cannot
-          // see either row yet.
+          // A joined transaction has not committed: another connection cannot see either row yet.
           const seen = yield* Effect.promise(() => outside.runAndReadAll("select count(*)::integer as n from tx"))
           assert.deepStrictEqual(seen.getRowObjectsJS(), [{ n: 0 }])
           return yield* Effect.fail("nested failure")
@@ -168,10 +167,14 @@ describe("transactions", () => {
       (client) =>
         Effect.gen(function*() {
           yield* seed(client)
-          // Pooled leases are per statement, so the transaction this script
-          // opens must not be continued by the next borrow.
-          yield* client.unsafe("/* tx */ BEGIN; insert into tx values (1)").unprepared
-          assert.strictEqual(yield* countRows(client, "tx"), 0)
+          // A transaction a script leaves open must not be continued by the
+          // next borrow; a script that ends it keeps its rows committed.
+          for (const script of ["/* tx */ BEGIN; insert into tx values (1)", "select 1; begin"]) {
+            yield* client.unsafe(script).unprepared
+            assert.strictEqual(yield* countRows(client, "tx"), 0)
+          }
+          yield* client.unsafe("begin; insert into tx values (2); commit").unprepared
+          assert.strictEqual(yield* countRows(client, "tx"), 1)
         }),
       { connectionStrategy: DuckdbPool.pooledConnections(1) }
     ))
