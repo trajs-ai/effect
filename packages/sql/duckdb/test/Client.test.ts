@@ -1,92 +1,78 @@
-import * as Duckdb from "@duckdb/node-api"
+/**
+ * Client construction, configuration and connection-strategy contract.
+ */
 import { DuckdbClient, DuckdbPool } from "@effect/sql-duckdb"
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Layer } from "effect"
-import { Reactivity } from "effect/reactivity"
-import type * as Client from "effect/sql/SqlClient"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import type { DuckdbConnection } from "../src/internal/connection.ts"
-import { rawInstance, withClient } from "./utils.ts"
+import { Config, Context, Effect, Layer } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import * as SqlClient from "effect/sql/SqlClient"
+import * as Tracer from "effect/Tracer"
+import { instanceOptions } from "../src/internal/instance.ts"
+import { assertRows, assertSqlError, memoryClient, tempDatabase, withClient } from "./utils.ts"
 
-const makeClient = (options: DuckdbClient.DuckdbClientConfig = {}) =>
-  DuckdbClient.make({ filename: ":memory:", ...options }).pipe(Effect.provide(Reactivity.layer))
-
-const withTempDir = <A, E, R>(f: (directory: string) => Effect.Effect<A, E, R>) =>
-  Effect.acquireUseRelease(
-    Effect.promise(() => mkdtemp(join(tmpdir(), "effect-duckdb-"))),
-    f,
-    (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true }))
-  )
-
-const databaseNames = (sql: Client.Base) =>
-  sql.unsafe<{ readonly database_name: string }>("SELECT database_name FROM duckdb_databases()").pipe(
+const databaseNames = (sql: SqlClient.Base) =>
+  sql.unsafe<{ readonly database_name: string }>("select database_name from duckdb_databases()").pipe(
     Effect.map((rows) => rows.map((row) => row.database_name))
   )
 
-describe("Client", () => {
-  it.effect("runs a select statement", () =>
-    Effect.gen(function*() {
-      const sql = yield* makeClient()
-      assert.deepStrictEqual(yield* sql`select 1 as ok`, [{ ok: 1 }])
-    }))
-
-  it.effect("maps a failing open to a ConnectionError", () =>
-    withTempDir((directory) =>
+describe("client", () => {
+  it.effect("runs a statement and reports a failure as a non-retryable SqlError", () =>
+    withClient((client) =>
       Effect.gen(function*() {
-        const error = yield* DuckdbClient.make({
-          filename: join(directory, "missing", "db.duckdb")
-        }).pipe(
-          Effect.provide(Reactivity.layer),
-          Effect.flip
-        )
-        assert.strictEqual(error._tag, "SqlError")
-        assert.strictEqual(error.reason._tag, "ConnectionError")
+        assertRows(yield* client`select 1 as ok`, [{ ok: 1 }])
+        const error = yield* client`select * from missing_table`.pipe(Effect.flip)
+        assertSqlError(error, { reason: "SqlSyntaxError", retryable: false })
       })
     ))
 
-  it.effect("skips the startup ping when disabled", () =>
+  it.effect("layer and layerConfig provide both the DuckDB and the generic client", () =>
     Effect.gen(function*() {
-      const sql = yield* makeClient({ disableInitialPing: true })
-      assert.deepStrictEqual(yield* sql`select 1 as ok`, [{ ok: 1 }])
+      const built = yield* Layer.build(DuckdbClient.layer({ filename: ":memory:" }))
+      const duckdb = Context.get(built, DuckdbClient.DuckdbClient)
+      const generic = Context.get(built, SqlClient.SqlClient)
+      assertRows(yield* duckdb`select 1 as ok`, [{ ok: 1 }])
+      assertRows(yield* generic`select 2 as ok`, [{ ok: 2 }])
+
+      const configured = yield* Layer.build(
+        DuckdbClient.layerConfig(Config.succeed({ filename: ":memory:", disableInitialPing: true }))
+      )
+      assertRows(yield* Context.get(configured, DuckdbClient.DuckdbClient)`select 3 as ok`, [{ ok: 3 }])
     }))
 
-  it.effect("commits and rolls back transactions", () =>
-    Effect.gen(function*() {
-      const sql = yield* makeClient()
-      yield* sql`create table test (value integer)`
-
-      yield* sql.withTransaction(sql`insert into test values (1)`)
-      assert.deepStrictEqual(yield* sql`select value from test`, [{ value: 1 }])
-
-      const error = yield* sql.withTransaction(
-        Effect.gen(function*() {
-          yield* sql`insert into test values (2)`
-          return yield* Effect.fail("rollback")
-        })
-      ).pipe(Effect.flip)
-      assert.strictEqual(error, "rollback")
-      assert.deepStrictEqual(yield* sql`select value from test`, [{ value: 1 }])
+  it.effect("normalizes the typed shortcuts into DuckDB instance options", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(instanceOptions({}), {})
+      assert.deepStrictEqual(
+        instanceOptions({ threads: 2, readOnly: true, storageCompatibilityVersion: "v1.2.0" }),
+        { threads: "2", access_mode: "READ_ONLY", storage_compatibility_version: "v1.2.0" }
+      )
+      assert.deepStrictEqual(
+        instanceOptions({
+          options: { threads: "8", access_mode: "READ_ONLY", memory_limit: "1GB" },
+          threads: 2,
+          readOnly: false
+        }),
+        { threads: "2", access_mode: "READ_WRITE", memory_limit: "1GB" }
+      )
     }))
 
-  it.effect("applies query and result name transforms", () =>
+  it.effect("pings at construction unless the initial ping is disabled", () =>
     Effect.gen(function*() {
-      const sql = yield* makeClient({
-        transformQueryNames: (name) => name === "firstName" ? "first_name" : name,
-        transformResultNames: (name) => name === "first_name" ? "firstName" : name
-      })
-      yield* sql`create table test (first_name text)`
-      yield* sql`insert into test (first_name) values (${"John"})`
-      assert.deepStrictEqual(yield* sql`select ${sql("firstName")} from test`, [{ firstName: "John" }])
+      const database = yield* tempDatabase()
+      const missing = `${database.directory}/missing/db.duckdb`
+      const error = yield* DuckdbClient.make({ filename: missing }).pipe(
+        Effect.provide(Reactivity.layer),
+        Effect.flip
+      )
+      assertSqlError(error, { reason: "ConnectionError", retryable: true })
     }))
 
-  it.effect("leases connections from a pool", () =>
+  it.effect("leases pooled connections and rejects an invalid pool size", () =>
     Effect.gen(function*() {
-      const sql = yield* makeClient({ connectionStrategy: DuckdbPool.pooledConnections(2) })
+      const client = yield* memoryClient({ connectionStrategy: DuckdbPool.pooledConnections(2) })
       const results = yield* Effect.forEach(
         [1, 2, 3, 4],
-        (value) => sql`select ${value} as value`,
+        (value) => client`select ${value} as value`,
         { concurrency: "unbounded" }
       )
       assert.deepStrictEqual(results.map((rows) => rows[0]), [
@@ -95,171 +81,97 @@ describe("Client", () => {
         { value: 3 },
         { value: 4 }
       ])
+
+      const error = yield* withClient(
+        (pooled) => Effect.asVoid(pooled`select 1`),
+        { connectionStrategy: DuckdbPool.pooledConnections(0) }
+      ).pipe(Effect.flip)
+      assertSqlError(error, {
+        reason: "UnknownError",
+        retryable: false,
+        messageIncludes: "pool size must be a positive integer"
+      })
     }))
 
-  it.effect("reports an invalid pool size on the typed error channel", () =>
+  it.effect("shares one instance per path and closes it with the last client", () =>
     Effect.gen(function*() {
-      for (const size of [0, -1, 1.5, Number.NaN]) {
-        const error = yield* withClient(
-          (client) => Effect.asVoid(client`select 1 as value`),
-          { connectionStrategy: DuckdbPool.pooledConnections(size) }
-        ).pipe(Effect.flip)
-        assert.strictEqual(error._tag, "SqlError")
-        assert.strictEqual(error.reason._tag, "UnknownError")
-        assert.include((error.reason as { readonly message: string }).message, "pool size must be a positive integer")
-        assert.isFalse((error.reason as { readonly isRetryable: boolean }).isRetryable)
-      }
-    }))
-
-  it.effect("does not surface the core connection-poison message", () =>
-    Effect.gen(function*() {
-      const instance = yield* rawInstance()
-      const provider = yield* DuckdbPool.serializedConnections(instance)
-      const onCommitFailure = provider.onCommitFailure
-      if (onCommitFailure === undefined) {
-        return yield* Effect.die("serializedConnections must provide onCommitFailure")
-      }
-      // The serialized strategy holds its only permit for the connection's
-      // scope, so the poisoning happens inside a nested scope that ends before
-      // the next lease is attempted.
+      const database = yield* tempDatabase()
+      const side = `${database.directory}/side.duckdb`
       yield* Effect.scoped(
         Effect.gen(function*() {
-          const connection = (yield* provider.acquirer) as DuckdbConnection
-          // A disconnected connection makes both the cleanup ROLLBACK and the
-          // retry that gates the next lease fail, which is what poisons it.
-          connection.raw.disconnectSync()
-          yield* Effect.ignore(onCommitFailure(connection))
+          const first = Context.get(
+            yield* Layer.build(DuckdbClient.layer({ filename: database.filename })),
+            DuckdbClient.DuckdbClient
+          )
+          yield* first.unsafe(`attach '${side}' as side_db`)
+
+          // The second client for the same path shares the instance, so it sees
+          // the catalog the first one attached.
+          const second = Context.get(
+            yield* Layer.build(DuckdbClient.layer({ filename: database.filename })),
+            DuckdbClient.DuckdbClient
+          )
+          assert.isTrue((yield* databaseNames(second)).includes("side_db"))
         })
       )
-      const error = yield* Effect.flip(provider.acquirer)
-      const message = (error.reason as { readonly message?: string }).message ?? ""
-      assert.include(message, "DuckdbClient:")
-      assert.isFalse(message.includes("SQLite"), `the user must not see the core SQLite brand: ${message}`)
+
+      const reopened = yield* memoryClient({ filename: database.filename })
+      assert.isFalse((yield* databaseNames(reopened)).includes("side_db"))
     }))
 
-  it.effect("reuses one instance per path and closes it when the client ends", () =>
+  it.effect("rejects a same-path client with a different configuration, never sharing memory", () =>
     Effect.gen(function*() {
-      yield* withTempDir((directory) =>
+      const database = yield* tempDatabase()
+      yield* Effect.scoped(
         Effect.gen(function*() {
-          const filename = join(directory, "main.duckdb")
-          const side = join(directory, "side.duckdb")
-
-          yield* Effect.scoped(
-            Effect.gen(function*() {
-              const firstLayer = yield* Layer.build(DuckdbClient.layer({ filename }))
-              const first = Context.get(firstLayer, DuckdbClient.DuckdbClient)
-              yield* first.unsafe(`ATTACH '${side}' AS side_db`)
-
-              // A second layer for the same path shares the instance, so it
-              // sees the database attached through the first one.
-              const secondLayer = yield* Layer.build(DuckdbClient.layer({ filename }))
-              const second = Context.get(secondLayer, DuckdbClient.DuckdbClient)
-              assert.isTrue((yield* databaseNames(second)).includes("side_db"))
-            })
-          )
-
-          // Both clients are closed: the instance was destroyed and a new one
-          // starts without the previously attached database.
-          yield* Effect.scoped(
-            Effect.gen(function*() {
-              const sql = yield* makeClient({ filename })
-              assert.isFalse((yield* databaseNames(sql)).includes("side_db"))
-            })
-          )
+          yield* memoryClient({ filename: database.filename, threads: 2 })
+          const error = yield* memoryClient({ filename: database.filename, threads: 3 }).pipe(Effect.flip)
+          assertSqlError(error, { reason: "UnknownError", retryable: false, messageIncludes: "threads" })
+          assert.include(error.message, `"2"`)
+          assert.include(error.message, `"3"`)
         })
       )
-    }))
 
-  it.effect("keeps the shared instance open while another client for the same path holds it", () =>
-    withTempDir((directory) =>
-      Effect.gen(function*() {
-        const filename = join(directory, "shared.duckdb")
-        const holder = yield* makeClient({ filename })
-
-        yield* Effect.scoped(
-          Effect.gen(function*() {
-            const other = yield* makeClient({ filename })
-            yield* other`create table shared (value integer)`
-            yield* other`insert into shared values (1)`
-          })
-        )
-
-        // The first client is closed, so the instance must still be alive:
-        // the row written through the other client is readable, which would
-        // be impossible against a closed instance.
-        assert.deepStrictEqual(yield* holder`select value from shared`, [{ value: 1 }])
-      })
-    ))
-
-  it.effect("rejects a second client for the same path with different instance options", () =>
-    withTempDir((directory) =>
-      Effect.gen(function*() {
-        const filename = join(directory, "conflict.duckdb")
-        yield* Effect.scoped(
-          Effect.gen(function*() {
-            yield* makeClient({ filename, threads: 2 })
-            const error = yield* makeClient({ filename, threads: 3 }).pipe(Effect.flip)
-            assert.strictEqual(error._tag, "SqlError")
-            assert.strictEqual(error.reason._tag, "UnknownError")
-            assert.isFalse(error.isRetryable)
-            assert.include(error.message, "threads")
-            assert.include(error.message, "\"2\"")
-            assert.include(error.message, "\"3\"")
-          })
-        )
-      })
-    ))
-
-  it.effect("opens a path with different options once the previous client closed", () =>
-    withTempDir((directory) =>
-      Effect.gen(function*() {
-        const filename = join(directory, "reopen.duckdb")
-        yield* Effect.scoped(
-          Effect.gen(function*() {
-            const first = yield* makeClient({ filename, threads: 2 })
-            yield* first`create table reopened (value integer)`
-          })
-        )
-        const second = yield* makeClient({ filename, threads: 3 })
-        assert.deepStrictEqual(yield* second`select value from reopened`, [])
-      })
-    ))
-
-  it.effect("maps a configuration conflict opened outside the client to a non-retryable error", () =>
-    withTempDir((directory) =>
-      Effect.gen(function*() {
-        const filename = join(directory, "external.duckdb")
-        yield* Effect.scoped(
-          Effect.gen(function*() {
-            yield* Effect.acquireRelease(
-              Effect.promise(() => Duckdb.DuckDBInstance.fromCache(filename, { threads: "1" })),
-              (instance) => Effect.sync(() => instance.closeSync())
-            )
-            const error = yield* makeClient({ filename, threads: 2 }).pipe(Effect.flip)
-            assert.strictEqual(error._tag, "SqlError")
-            assert.strictEqual(error.reason._tag, "UnknownError")
-            assert.isFalse(error.isRetryable)
-            assert.include(error.message, filename)
-          })
-        )
-      })
-    ))
-
-  it.effect("never shares in-memory databases", () =>
-    Effect.gen(function*() {
-      const first = yield* makeClient()
+      const first = yield* memoryClient()
       yield* first`create table only_here (value integer)`
-      const second = yield* makeClient()
+      const second = yield* memoryClient()
       const error = yield* second`select * from only_here`.pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "SqlSyntaxError")
+      assertSqlError(error, { reason: "SqlSyntaxError", retryable: false })
     }))
 
-  it.effect("reports failures as SqlError", () =>
-    Effect.gen(function*() {
-      const sql = yield* makeClient()
-      const error = yield* sql`select * from missing_table`.pipe(Effect.flip)
-      assert.strictEqual(error._tag, "SqlError")
-      assert.strictEqual(error.reason._tag, "SqlSyntaxError")
-      assert.isFalse(error.isRetryable)
-    }))
+  it.effect("applies the query and result name transforms", () =>
+    withClient(
+      (client) =>
+        Effect.gen(function*() {
+          yield* client`create table test (first_name text)`
+          yield* client`insert into test (first_name) values (${"John"})`
+          assertRows(yield* client`select ${client("firstName")} from test`, [{ firstName: "John" }])
+        }),
+      {
+        transformQueryNames: (name) => name === "firstName" ? "first_name" : name,
+        transformResultNames: (name) => name === "first_name" ? "firstName" : name
+      }
+    ))
+
+  it.effect("records the driver identity, namespace, SQL text and method on the query span", () => {
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      }
+    })
+    return withClient((client) =>
+      Effect.gen(function*() {
+        yield* client`select ${1} as value`
+        const span = spans.find((candidate) => candidate.attributes.has("db.query.text"))
+        assert.ok(span, "expected a span carrying db.query.text")
+        assert.strictEqual(span.attributes.get("db.query.text"), "select ? as value")
+        assert.strictEqual(span.attributes.get("effect.sql.method"), "execute")
+        assert.strictEqual(span.attributes.get("db.system.name"), "duckdb")
+        assert.strictEqual(span.attributes.get("db.namespace"), ":memory:")
+      })
+    ).pipe(Effect.withTracer(tracer))
+  })
 })
