@@ -1,18 +1,3 @@
-/**
- * Construction of the DuckDB `SqlClient`.
- *
- * **Details**
- *
- * Opens the process-wide `DuckDBInstance` lease, builds the connection provider
- * from the configured strategy, validates and runs the `ATTACH` statements,
- * pings the database by default, and assembles the `DuckdbClient` extensions
- * (`insertQuery`, `withAppender`, `instance`, `config`) on top of the generic
- * client. `DuckdbClient.make` adds the service tag to what this module
- * returns.
- *
- * @internal
- * @since 4.0.0
- */
 import type * as Duckdb from "@duckdb/node-api"
 import * as Effect from "effect/Effect"
 import type * as Reactivity from "effect/reactivity/Reactivity"
@@ -37,13 +22,7 @@ const ATTR_DB_NAMESPACE = "db.namespace"
 
 const DEFAULT_FILENAME = ":memory:"
 
-/**
- * The part of a `DuckdbClient` that construction assembles; `make` adds the
- * service tag.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export type DuckdbClientBody = Client.SqlClient & {
   readonly config: DuckdbClientConfig
   readonly instance: Duckdb.DuckDBInstance
@@ -56,12 +35,7 @@ export type DuckdbClientBody = Client.SqlClient & {
   ) => Effect.Effect<A, E | DuckdbAppenderError | SqlError, R>
 }
 
-/**
- * Builds the client, its instance lease and its connection provider.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const makeClient = (
   options: DuckdbClientConfig
 ): Effect.Effect<DuckdbClientBody, SqlError, Scope.Scope | Reactivity.Reactivity> =>

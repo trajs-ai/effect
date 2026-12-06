@@ -1,24 +1,3 @@
-/**
- * Classification of DuckDB failures into `SqlErrorReason`.
- *
- * **Details**
- *
- * `@duckdb/node-api` 2.0.1 gives no `code` / `errorType`, so a failure is only
- * the engine's `<Category> Error:` message (see `errorMessage.ts`). This module
- * maps that message to a structured reason and keeps the original text on a
- * tagged cause. Both the mapping and the cause are internal: the public error
- * surface of the package is `SqlError` / `SqlErrorReason` from
- * `effect/sql/SqlError`.
- *
- * Every rule names the message it was verified against. A detail that merely
- * mentions a word ("conflict", "retry") is not enough to select a reason,
- * because a wrong retryable reason makes callers retry a permanent failure
- * forever.
- *
- * @internal
- * @since 4.0.0
- */
-
 import * as Data from "effect/Data"
 import {
   AuthenticationError,
@@ -34,20 +13,7 @@ import {
 } from "effect/sql/SqlError"
 import { type ErrorMessage, parseMessage, sanitizeSql } from "./errorMessage.ts"
 
-/**
- * Error carried as the `cause` of a classified `SqlError`.
- *
- * **Details**
- *
- * `message` is the original DuckDB message, so the standard cause-printing
- * helpers keep working. The parsed `category`, `detail` and `location` are
- * fields for callers that need to branch on the DuckDB category without
- * re-parsing text. This is a `Data.TaggedError`, so the cause keeps the Effect
- * error style, but it never enters an effect's error channel on its own.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export class DuckdbError extends Data.TaggedError("DuckdbError")<{
   readonly message: string
   readonly category: string
@@ -123,14 +89,10 @@ const isWriteConflict = (detail: string): boolean =>
 const isConfigurationConflict = (detail: string): boolean =>
   /same database file with a different configuration than existing connections/i.test(detail)
 
-/**
- * Extracts the violated constraint name from a duplicate-key detail.
- *
- * DuckDB 2.0.1 does not name the constraint in the message it raises
- * (`Duplicate key "id: 1" violates primary key constraint.`), so `"unknown"`
- * is the normal result; the pattern still picks up a name if a driver version
- * starts including the quoted identifier.
- */
+// DuckDB 2.0.1 does not name the violated constraint in the message it raises
+// (`Duplicate key "id: 1" violates primary key constraint.`), so `"unknown"` is
+// the normal result; the pattern still picks up a name if a driver version
+// starts including the quoted identifier.
 const constraintName = (detail: string): string => {
   const match = /violates (?:primary key|unique) constraint[^"]*"([^"]+)"/i.exec(detail)
   return match?.[1]?.trim() || "unknown"
@@ -197,20 +159,7 @@ const reasonFor = (
   }
 }
 
-/**
- * Classifies a DuckDB failure into a structured `SqlErrorReason`.
- *
- * **Details**
- *
- * `cause` may be the raw driver rejection or an already wrapped
- * {@link DuckdbError}. `message` is the operation context added by the client.
- * `fallback` selects the reason for an unrecognized category: `"connection"`
- * is used while opening a database or connection, `"unknown"` while executing
- * a statement.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const classifyError = (
   cause: unknown,
   message: string,

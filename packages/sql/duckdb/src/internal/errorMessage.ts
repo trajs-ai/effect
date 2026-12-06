@@ -1,25 +1,4 @@
-/**
- * DuckDB error message parsing and log redaction.
- *
- * **Details**
- *
- * `@duckdb/node-api` 2.0.1 rejects with a plain `Error`: `errorType`, `code`
- * and `errno` are `undefined` and the only signal is the `<Category> Error:`
- * prefix plus the `LINE n:` position block in `message`. Parsing that text is
- * tied to the engine's message format, so it stays internal: the package
- * publishes `SqlError` / `SqlErrorReason` and treats the text as an
- * implementation detail of one engine version.
- *
- * @internal
- * @since 4.0.0
- */
-
-/**
- * Replacement text for a redacted SQL string literal.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const REDACTED_LITERAL = "'?'"
 
 // SQL quotes a string literal with single quotes and escapes an embedded quote
@@ -31,43 +10,20 @@ export const REDACTED_LITERAL = "'?'"
 // not understand.
 const STRING_LITERAL = /'(?:''|[^'])*(?:'|$)/g
 
-/**
- * Makes SQL safe to put in a log line: string literals are replaced with
- * {@link REDACTED_LITERAL} and the text is truncated.
- *
- * **Details**
- *
- * The scanner understands SQL's doubled-quote escape (`'it''s'`); it does not
- * attempt to parse dollar-quoted strings or dialect-specific escapes. Error
- * classification uses it for the summary carried by `SqlError.message`, while
- * the unredacted message stays on the cause for debugging.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const sanitizeSql = (sql: string, maxLength = 200): string => {
   const redacted = sql.replace(STRING_LITERAL, REDACTED_LITERAL)
   return redacted.length <= maxLength ? redacted : `${redacted.slice(0, maxLength)}...`
 }
 
-/**
- * Position block attached to a DuckDB error message.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export interface ErrorMessageLocation {
   readonly line: number
   readonly sql: string
   readonly caret: string
 }
 
-/**
- * Structured view of a DuckDB error message.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export interface ErrorMessage {
   /** DuckDB category without the trailing ` Error`, such as `Binder`. */
   readonly category: string
@@ -85,19 +41,7 @@ const LOCATION_PATTERN = /\n+[ \t]*LINE (?<line>\d+): (?<sql>[^\n]*)\n[ \t]*(?<c
 // anywhere in the message rather than anchored at the start.
 const PREFIX_PATTERN = /(?<category>[A-Za-z][A-Za-z ]*?) Error: (?<detail>[\s\S]*)$/
 
-/**
- * Parses a DuckDB error message into its category, detail and position block.
- *
- * **Example** (Parsing a parser error)
- *
- * ```ts
- * parseMessage(`Parser Error: syntax error at or near "SELEC"\n\nLINE 1: SELEC 1\n        ^^^^^`)
- * // { category: "Parser", detail: `syntax error at or near "SELEC"`, ... }
- * ```
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const parseMessage = (message: string): ErrorMessage => {
   const locationMatch = LOCATION_PATTERN.exec(message)
   const head = locationMatch === null ? message : message.slice(0, locationMatch.index)

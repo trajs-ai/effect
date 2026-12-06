@@ -1,28 +1,10 @@
-/**
- * `COPY ... FROM` statement compilation.
- *
- * **Details**
- *
- * This is the internal half of `DuckdbCopy.copyFrom`: it validates the options,
- * quotes the target table through the client compiler and binds the source path
- * as a parameter. It stays out of the public surface so the only entry point
- * users depend on is `DuckdbCopy.copyFrom(client, options)`.
- *
- * @internal
- * @since 4.0.0
- */
 import * as Data from "effect/Data"
 import * as Statement from "effect/sql/Statement"
 import type { DuckdbCopyFromOptions } from "../DuckdbCopy.ts"
 import { quoteString } from "./sql.ts"
 
-/**
- * A file format `COPY ... FROM` understands.
- *
- * @stability unstable
- * @category models
- * @since 4.0.0
- */
+// Public surface: re-exported as `DuckdbCopy.format`, so it cannot be stripped.
+/** A file format `COPY ... FROM` understands. */
 export type DuckdbCopyFormat = "csv" | "parquet" | "json" | "jsonl"
 
 interface DuckdbCopyStatement {
@@ -30,14 +12,7 @@ interface DuckdbCopyStatement {
   readonly params: ReadonlyArray<unknown>
 }
 
-/**
- * Failure raised while compiling a `COPY` helper. `copyFrom` wraps it in a
- * `SqlError`, so it is not part of the public surface.
- *
- * @stability unstable
- * @category errors
- * @since 4.0.0
- */
+/** @internal */
 export class DuckdbCopyError extends Data.TaggedError("DuckdbCopyError")<{
   readonly message: string
   readonly reason: "EmptySource" | "InvalidOption" | "InvalidFormat"
@@ -63,21 +38,7 @@ const optionValue = (key: string, value: string | number | bigint | boolean): st
   return quoteString(value)
 }
 
-/**
- * Compiles a `COPY ... FROM` statement. The source path is a bind parameter,
- * so a path coming from user input cannot change the statement.
- *
- * **Details**
- *
- * The table name is compiled as an identifier through `compiler`, so a client
- * using `transformQueryNames` renames it like any other identifier. The
- * default compiler applies no transform; pass the client's compiler via
- * {@link copyFrom}.
- *
- * @stability unstable
- * @category constructors
- * @since 4.0.0
- */
+/** @internal */
 export const copyFromQuery = (
   options: DuckdbCopyFromOptions,
   compiler: Statement.Compiler = Statement.makeCompilerSqlite()

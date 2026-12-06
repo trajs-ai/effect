@@ -1,29 +1,3 @@
-/**
- * Process-wide cache of DuckDB instances shared by database file.
- *
- * **Details**
- *
- * DuckDB keeps one configuration per database file in a process: opening the
- * same file twice with different `threads`, `access_mode` or storage
- * compatibility fails inside the engine, and two independent instances of one
- * file do not see each other's committed state. This module therefore owns the
- * instance lifecycle around `DuckDBInstance.fromCache`:
- *
- * - clients built for the same file and the same instance options share one
- *   instance, reference counted so closing one client keeps it alive for the
- *   others;
- * - a client that asks for different options while the file is open fails with
- *   {@link InstanceConfigConflict}, which names the options that disagree;
- * - in-memory databases are never shared, because they carry no file to share.
- *
- * The options are folded by {@link instanceOptions}: the typed shortcuts
- * (`threads`, `readOnly`, `storageCompatibilityVersion`) are applied in that
- * order after the raw `options`, so each one wins over the same key in
- * `options`.
- *
- * @internal
- * @since 4.0.0
- */
 import * as Duckdb from "@duckdb/node-api"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
@@ -32,20 +6,7 @@ import { resolve } from "node:path"
 import type { DuckdbClientConfig } from "../DuckdbClient.ts"
 import { classifyError } from "./classify.ts"
 
-/**
- * Folds a client configuration into the DuckDB instance options.
- *
- * **Details**
- *
- * The raw `options` come first, then `threads`, `readOnly` (as `access_mode`)
- * and `storageCompatibilityVersion`, so every typed shortcut overrides the
- * same key in `options`. The result is the instance configuration used both to
- * open the instance and as the cache key, so two clients that differ only in a
- * raw `options` key still conflict.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const instanceOptions = (options: DuckdbClientConfig): Record<string, string> => {
   const merged: Record<string, string> = { ...options.options }
   if (options.threads !== undefined) {
@@ -60,36 +21,13 @@ export const instanceOptions = (options: DuckdbClientConfig): Record<string, str
   return merged
 }
 
-/**
- * Lease on a shared instance, one per open client.
- *
- * **Details**
- *
- * `release` drops the client's reference and closes the instance only when it
- * was the last holder. It is idempotent, so a double release cannot close an
- * instance another client is still using.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export interface InstanceLease {
   readonly instance: Duckdb.DuckDBInstance
   readonly release: () => void
 }
 
-/**
- * Two open clients for one file asked for different instance options.
- *
- * **Details**
- *
- * The message names the file and every option whose value differs, together
- * with the value already in use and the value that was requested. {@link acquire}
- * turns this into a non-retryable `SqlError`: no amount of retrying can make
- * DuckDB accept a second configuration for an open file.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export class InstanceConfigConflict extends Error {
   readonly filename: string
   readonly keys: ReadonlyArray<string>
@@ -237,21 +175,7 @@ const openFailure = (filename: string, options: Record<string, string>, failure:
   })
 }
 
-/**
- * Opens the instance for `filename` and takes a lease on it.
- *
- * **Details**
- *
- * The instance is opened on first use and reused afterwards. Open failures are
- * classified like every other connection failure, except for a configuration
- * conflict, which becomes a non-retryable `SqlError` that names the file and
- * the options that disagree: DuckDB can never accept a second configuration
- * for an open file, so retrying cannot succeed. A `:memory:` database is
- * opened as a private instance and never enters the cache.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const acquire = (
   filename: string,
   options: Record<string, string>

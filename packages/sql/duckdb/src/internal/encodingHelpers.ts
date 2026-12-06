@@ -1,25 +1,6 @@
-/**
- * Scalar helpers for the DuckDB value encoder.
- *
- * **Details**
- *
- * Range checks and textual conversions that the type-directed encoder in
- * `encoding.ts` calls: integer bounds, `DECIMAL` scaling, `TIME` parsing, UUID
- * validation, `MAP` entry normalization and native wrapper detection. They
- * report invalid input through the encoder's `invalid` / `unsupported`
- * functions so every failure keeps the same `DuckdbCodecError` shape.
- *
- * @internal
- * @since 4.0.0
- */
 import * as Duckdb from "@duckdb/node-api"
 
-/**
- * A value is already one of the driver's specialized wrappers.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const wrapperClasses: ReadonlyArray<Function> = [
   Duckdb.DuckDBArrayValue,
   Duckdb.DuckDBBitValue,
@@ -46,20 +27,10 @@ export const wrapperClasses: ReadonlyArray<Function> = [
   Duckdb.DuckDBVariantValue
 ]
 
-/**
- * Whether `value` was created by `@duckdb/node-api`.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const isDuckDBWrapper = (value: unknown): boolean => wrapperClasses.some((Wrapper) => value instanceof Wrapper)
 
-/**
- * Names the JavaScript shape of `value` for an error message.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const describeValue = (value: unknown): string => {
   if (value === null) return "null"
   if (value === undefined) return "undefined"
@@ -91,12 +62,7 @@ const integerRanges: Readonly<Record<number, { readonly min: bigint; readonly ma
   [Duckdb.DuckDBTypeId.UHUGEINT]: { min: BigInt(0), max: BigInt("340282366920938463463374607431768211455") }
 }
 
-/**
- * Coerces a bigint or integral number into a bigint, or fails with `invalid`.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const integerLike = (value: unknown, name: string, invalid: (message: string) => never): bigint => {
   if (typeof value === "bigint") return value
   if (typeof value === "number") {
@@ -108,12 +74,7 @@ export const integerLike = (value: unknown, name: string, invalid: (message: str
   return invalid(`Expected an integer for ${name}, received ${describeValue(value)}`)
 }
 
-/**
- * Encodes an integer value against the bounds of `type`.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const encodeInteger = (
   value: unknown,
   type: Duckdb.DuckDBType,
@@ -137,12 +98,7 @@ export const encodeInteger = (
     : Number(integer)
 }
 
-/**
- * Converts a bigint, number or decimal string into a `DECIMAL` scaled bigint.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const decimalScaled = (
   value: unknown,
   width: number,
@@ -183,12 +139,7 @@ export const decimalScaled = (
   return match[1] === "-" ? -scaled : scaled
 }
 
-/**
- * Parses an `HH:MM:SS[.ffffff]` string, or passes a microsecond bigint through.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const timeMicros = (value: unknown, invalid: (message: string) => never): bigint => {
   if (typeof value === "bigint") return value
   if (typeof value !== "string") {
@@ -211,20 +162,10 @@ export const timeMicros = (value: unknown, invalid: (message: string) => never):
     BigInt(fraction.padEnd(6, "0"))
 }
 
-/**
- * Whether `value` has the shape of a UUID string.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/**
- * Normalizes a `MAP` value into `[key, value]` pairs.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const mapEntries = (
   value: unknown,
   invalid: (message: string) => never

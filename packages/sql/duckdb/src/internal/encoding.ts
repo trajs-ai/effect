@@ -1,17 +1,3 @@
-/**
- * Type-directed DuckDB value encoder.
- *
- * **Details**
- *
- * Turns a JavaScript value into the `@duckdb/node-api` representation for a
- * target `DuckDBType`, rejecting shapes the driver would only fail on later.
- * `DuckdbTypeCodec.encodeValue` is the public entry point; this module holds
- * the error type and the encoder it delegates to. Scalar range and text
- * handling lives in `encodingHelpers.ts`.
- *
- * @internal
- * @since 4.0.0
- */
 import * as Duckdb from "@duckdb/node-api"
 import * as Data from "effect/Data"
 import {
@@ -26,13 +12,8 @@ import {
 } from "./encodingHelpers.ts"
 import { inferValueType } from "./valueCodec.ts"
 
-/**
- * Failure raised while encoding a parameter or decoding a result value.
- *
- * @stability unstable
- * @category errors
- * @since 4.0.0
- */
+// Public surface: re-exported by `DuckdbTypeCodec`, so it cannot be stripped.
+/** Failure raised while encoding a parameter or decoding a result value. */
 export class DuckdbCodecError extends Data.TaggedError("DuckdbCodecError")<{
   readonly message: string
   readonly reason: "InvalidValue" | "MissingType" | "UnsupportedType"
@@ -227,12 +208,7 @@ const encodeTyped = (value: unknown, type: Duckdb.DuckDBType): Duckdb.DuckDBValu
 
 const toBigInt = (value: unknown, name: string): bigint => integerLike(value, name, invalid)
 
-/**
- * Encodes `value` for `type`, or passes through values the driver can infer.
- *
- * @internal
- * @since 4.0.0
- */
+/** @internal */
 export const encode = (value: unknown, type?: Duckdb.DuckDBType): Duckdb.DuckDBValue => {
   if (value === null || value === undefined) return null
   if (isDuckDBWrapper(value)) return value as Duckdb.DuckDBValue

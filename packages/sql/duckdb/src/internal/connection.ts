@@ -1,26 +1,3 @@
-/**
- * The DuckDB adapter for the `effect/sql/SqlConnection` contract.
- *
- * **Details**
- *
- * A `DuckdbConnection` wraps a native `@duckdb/node-api` connection. Statements
- * the driver compiled arrive as a single SQL string plus binds:
- *
- * - the engine's parser decides whether the text is one statement, and a
- *   parameterized statement is prepared from that same extraction;
- * - parameters, result readers, streaming and interruption each live in their
- *   own internal module (`parameters`, `representations`, `stream`,
- *   `interrupt`).
- *
- * This module only assembles those parts. It does not track transaction state:
- * DuckDB exposes no query for it, so the driver never guesses from the SQL
- * text. A transaction is owned by the Effect wrapper that opened it; a raw
- * `BEGIN` is the caller's to close. DuckDB has no savepoints, so nested
- * transactions join the open one instead of nesting.
- *
- * @stability unstable
- * @since 4.0.0
- */
 import type * as Duckdb from "@duckdb/node-api"
 import * as Effect from "effect/Effect"
 import { identity } from "effect/Function"
@@ -35,40 +12,13 @@ import { type DuckdbResultRepresentation, readRows, readValues } from "./represe
 import { extractStatements, multipleStatementsError } from "./statements.ts"
 import { newStreamState, readStream, releaseStream } from "./stream.ts"
 
-/**
- * A connection opened from a `DuckDBInstance`.
- *
- * **Details**
- *
- * DuckDB has no API that reports whether a transaction is open, so this driver
- * adds no members to the generic `SqlConnection` contract that depend on
- * transaction state: the Effect wrapper that issued `BEGIN` owns the
- * transaction, and the connection itself stays unaware of it.
- *
- * `raw` is the native connection, exposed only so the appender can be created
- * on the same connection the client leased (which is what makes an append part
- * of the surrounding transaction). It is not part of the user-facing surface.
- *
- * @stability unstable
- * @category models
- * @since 4.0.0
- */
+/** @internal */
 export interface DuckdbConnection extends Connection {
-  /**
-   * The native `@duckdb/node-api` connection behind this adapter.
-   *
-   * @internal
-   */
+  /** The native `@duckdb/node-api` connection behind this adapter. */
   readonly raw: Duckdb.DuckDBConnection
 }
 
-/**
- * Opens one native connection and adapts it to the `SqlConnection` contract.
- *
- * @stability unstable
- * @category constructors
- * @since 4.0.0
- */
+/** @internal */
 export const makeConnection = (
   instance: Duckdb.DuckDBInstance,
   representation: DuckdbResultRepresentation
@@ -106,17 +56,11 @@ export const makeConnection = (
         operation
       )
 
-    /**
-     * Executes one statement, preparing it once when parameters are present.
-     *
-     * The engine is the authority on statement boundaries, so
-     * `extractStatements` decides whether the text is a single statement. A
-     * parameterized statement is then prepared from that same extraction,
-     * instead of extracting and preparing a second time inside
-     * `runAndReadAll` / `stream`. Zero-parameter statements and text the engine
-     * cannot extract (empty input or a syntax error) keep the unprepared path,
-     * which also lets DuckDB report its own error.
-     */
+    // Executes one statement, preparing it once when parameters are present.
+    // The engine is the authority on statement boundaries, so `extractStatements`
+    // decides whether the text is a single statement. A parameterized statement
+    // is then prepared from that same extraction, instead of extracting and
+    // preparing a second time inside `runAndReadAll` / `stream`.
     const runSingle = <A>(
       sql: string,
       params: ReadonlyArray<unknown>,
@@ -151,11 +95,9 @@ export const makeConnection = (
     const runUnprepared = (sql: string, params: ReadonlyArray<unknown>) =>
       runStatement(sql, params, "DuckdbClient: Failed to execute unprepared statement", "executeUnprepared")
 
-    /**
-     * Opens a streaming result. Unlike `runAndReadAll`, this returns before any
-     * row has been fetched, so the connection stays busy until the result is
-     * read to the end or closed.
-     */
+    // Opens a streaming result. Unlike `runAndReadAll`, this returns before any
+    // row has been fetched, so the connection stays busy until the result is
+    // read to the end or closed.
     const openStream = (sql: string, params: ReadonlyArray<unknown>) =>
       Effect.map(
         runSingle(
