@@ -33,7 +33,7 @@ import * as Path from "effect/Path"
 import * as Migrator from "effect/sql/Migrator"
 import * as Client from "effect/sql/SqlClient"
 import type { SqlError } from "effect/sql/SqlError"
-import { quoteIdentifierSegment as quoteIdentifier, quoteString } from "./internal/sql.ts"
+import { quoteIdentifierSegment, quoteString } from "./internal/sql.ts"
 
 /**
  * @since 4.0.0
@@ -60,7 +60,7 @@ const qualifySequence = (statement: string, schema: string, name: string): strin
     ? statement
     : statement.replace(
       /^(\s*CREATE\s+SEQUENCE\s+)(?:"[^"]*"|[^\s.]+)/i,
-      `$1${quoteIdentifier(schema)}.${quoteIdentifier(name)}`
+      `$1${quoteIdentifierSegment(schema)}.${quoteIdentifierSegment(name)}`
     )
 
 const renderDump = (
@@ -73,7 +73,7 @@ const renderDump = (
   migrationsTable: string
 ): string => {
   const statements: Array<string> = [
-    ...schemas.map((name) => terminated(`create schema if not exists ${quoteIdentifier(name)}`)),
+    ...schemas.map((name) => terminated(`create schema if not exists ${quoteIdentifierSegment(name)}`)),
     ...sequences.map(terminated),
     ...tables.map(terminated),
     ...views.map(terminated),
@@ -81,7 +81,7 @@ const renderDump = (
     ...migrations.map((migration) =>
       terminated(
         `insert into ${
-          quoteIdentifier(migrationsTable)
+          quoteIdentifierSegment(migrationsTable)
         } ("migration_id", "name", "created_at") values (${migration.id}, ${quoteString(migration.name)}, ${
           migration.createdAt === null ? "null" : `timestamp ${quoteString(migration.createdAt)}`
         })`

@@ -5,14 +5,14 @@
  *
  * One {@link DuckdbAttachConfig} becomes exactly one statement, so the client
  * can execute the attachments in order before its first user statement. The
- * alias and URL are quoted through {@link sqlIdentifier} / {@link sqlStringLiteral},
+ * alias and URL are quoted through {@link quoteIdentifierSegment} / {@link quoteString},
  * so neither can add SQL tokens; the rest of the validation rejects a
  * configuration that cannot produce one safe statement.
  *
  * @internal
  * @since 4.0.0
  */
-import { sqlIdentifier, sqlStringLiteral } from "./sql.ts"
+import { quoteIdentifierSegment, quoteString } from "./sql.ts"
 
 const ATTACH_TYPES: ReadonlySet<string> = new Set([
   "duckdb",
@@ -143,7 +143,7 @@ export const attachStatement = (config: DuckdbAttachConfig): string => {
     } else if (typeof value === "number") {
       options.push(`${name} ${value}`)
     } else if (typeof value === "string") {
-      options.push(`${name} ${sqlStringLiteral(value)}`)
+      options.push(`${name} ${quoteString(value)}`)
     } else {
       throw new Error(
         `DuckdbClient: attach option ${JSON.stringify(key)} must be a string, number or boolean`
@@ -151,6 +151,6 @@ export const attachStatement = (config: DuckdbAttachConfig): string => {
     }
   }
 
-  const statement = `attach ${sqlStringLiteral(config.url)} as ${sqlIdentifier(config.alias)}`
+  const statement = `attach ${quoteString(config.url)} as ${quoteIdentifierSegment(config.alias)}`
   return options.length === 0 ? statement : `${statement} (${options.join(", ")})`
 }
