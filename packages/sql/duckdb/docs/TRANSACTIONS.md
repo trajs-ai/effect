@@ -203,8 +203,12 @@ const sql = yield * DuckdbClient.make({
 
 The pool is the core `Pool` with exclusive checkouts, a 60-second idle
 time-to-live, and a failed-`COMMIT` cleanup that invalidates the connection
-instead of returning it to the pool. It does not provide other health checks.
-The size is validated when the strategy is constructed, before any Effect runs.
+instead of returning it to the pool. Before each borrow it rolls the connection
+back, accepting "no transaction is active", so a script that left a transaction
+open cannot contaminate the next borrower. It does not provide other health
+checks. The size is validated when the client builds its strategy: an invalid
+size fails with a non-retryable `SqlError` instead of throwing before the
+Effect exists.
 
 It does not make writes parallel. Two transactions that modify the same row are
 resolved optimistically: the second writer fails immediately with
@@ -277,19 +281,11 @@ fiber is interrupted or a stream is stopped early).
 
 `test/Transactions.test.ts` covers this document end to end:
 
-| Contract                                            | Case                                                                                   |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| commit on success                                   | `commits on success`                                                                   |
-| rollback on failure, connection reusable            | `rolls back when the body fails`                                                       |
-| nested join, no `SAVEPOINT`, no intermediate commit | `nested withTransaction joins the outer transaction without SAVEPOINT`                 |
-| nested failure rolls back the outer transaction     | `a failing nested transaction rolls back the outer transaction`                        |
-| error aborts; catching does not recover             | `an error aborts the transaction and later statements fail until rollback`             |
-| explicit `BEGIN` / `ROLLBACK` / `ABORT`             | `supports explicit BEGIN, ROLLBACK and ABORT`                                          |
-| invalidation policy setting                         | `a syntactic error keeps the transaction usable when configured`                       |
-| write conflict identified and retried successfully  | `a write conflict is retryable and the retried transaction succeeds`                   |
-| reads stay available on another connection          | `reads stay available on a second connection while a transaction holds the write lock` |
-| read-only rejects writes                            | `reads work and writes are rejected with an AuthorizationError`                        |
-| multi-statement atomicity inside `withTransaction`  | `a multi-statement script is atomic only inside withTransaction`                       |
-
-`test/utils.ts` keeps the SQL that triggers real aborted transactions and
-write conflicts, so these cases do not depend on timing.
+| Contract | Case |
+| --- | --- |
+| commit on success, rollback on failure, connection released | `commits on success, rolls back on failure and releases the connection` |
+| nested join, no `SAVEPOINT`, nested failure rolls everything back | `nested transactions join the outer one, and a nested failure rolls it all back` |
+| an error aborts the transaction; the syntactic policy keeps it usable | `an error aborts the transaction unless the syntactic policy keeps it usable` |
+| read-only connections reject writes non-retryably | `reads work on a read-only connection while writes are non-retryable` |
+| write conflict identified and the retried transaction succeeds | `a write conflict is retryable and the retried transaction succeeds` |
+| a pooled borrow does not inherit a leaked transaction | `a pooled statement never joins a transaction leaked by an earlier borrow` |

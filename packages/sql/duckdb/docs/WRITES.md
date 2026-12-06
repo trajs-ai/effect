@@ -1,20 +1,20 @@
 # DuckDB writes
 
-There are four ways to get rows into DuckDB, and they are not interchangeable.
-Pick by batch size and source:
+There are three supported ways to get rows into DuckDB. Pick by batch size and
+source:
 
-| Method              | API                                          | Use when                                                      |
-| ------------------- | -------------------------------------------- | ------------------------------------------------------------- |
-| `INSERT ... VALUES` | `sql.insert(...)`, `client.insertQuery(...)` | Hundreds to a few thousand rows, or you need row-level SQL    |
-| Prepared `INSERT`   | `sql.insert(...)` in a transaction or loop   | Repeated small writes on one connection; moderate batches     |
-| Appender            | `DuckdbAppender.fromInstance(...)`           | Tens of thousands of rows and up: the fastest in-process path |
-| `COPY ... FROM`     | `DuckdbCopy.copyFrom(client, ...)`           | Loading CSV, Parquet or JSON files, including globs           |
+| Method | API | Use when |
+| --- | --- | --- |
+| Prepared `INSERT` | `sql.insert(...)`, `client.insertQuery(...)` | Hundreds to a few thousand rows, or you need row-level SQL and `ON CONFLICT` / `RETURNING` |
+| Appender | `client.withAppender(table, f)` | Tens of thousands of rows and up: the fastest in-process path, and the only bulk path that joins a `withTransaction` |
+| `COPY ... FROM` | `DuckdbCopy.copyFrom(client, options)` | Loading CSV, Parquet or JSON files, including globs |
 
-The paths share the parameter and type contract in [TYPES.md](./TYPES.md), so a
+All three share the parameter and type contract in [TYPES.md](./TYPES.md), so a
 `DATE`, `TIMESTAMP`, `DECIMAL`, `UUID`, `LIST`, `STRUCT` or `BLOB` value binds
-the same way whichever entry point you pick. Behavior is pinned by
-`test/Insert.test.ts`, `test/Appender.test.ts` and
-`test/Copy.test.ts`.
+the same way whichever entry point you pick. Every identifier is compiled
+through the client's compiler, so `transformQueryNames` applies to
+`insertQuery` exactly as it does to a template statement. The behavior is
+pinned by `test/Writes.test.ts`.
 
 ## Bulk `INSERT`
 
@@ -55,11 +55,12 @@ export const program = Effect.scoped(
       onConflict: { action: "update", columns: ["id"], set: { name: "Bob Builder" } }
     })
 
-    // RETURNING is appended verbatim; the effect resolves to the returned rows.
+    // RETURNING takes column names; each one is quoted and compiled, and the
+    // effect resolves to the returned rows.
     const returned = yield* sql.insertQuery<{ readonly id: number; readonly name: string }>({
       table: "people",
       values: [{ id: 4, name: "Linus", score: 8 }],
-      returning: "id, name"
+      returning: ["id", "name"]
     })
 
     return yield* sql`select id, name from people order by id`.pipe(
@@ -70,19 +71,21 @@ export const program = Effect.scoped(
 ```
 
 `DuckdbInsert.insertQuery(options)` returns the compiled `{ sql, params }` when
-you need to embed the statement or inspect it. Every value is a bind
-parameter, so `DATE`, `TIMESTAMP`, `DECIMAL`, `UUID`, `LIST` and `STRUCT` use
-the same encoding contract as the rest of the package.
+you need to embed the statement or inspect it. It accepts an optional
+`Statement.Compiler` as its second argument; without one it uses the default
+compiler and applies no name transform. Compilation failures such as an empty
+`values`, a missing column or a `returning` name that tries to add SQL text are
+rejected before any SQL reaches the engine.
 
 ## Appender
 
-The Appender buffers rows and commits them on `flush`; it is the fastest path
-for bulk writes, well ahead of a prepared `INSERT` per row. The wrapper is
-scoped, so the appender and its dedicated connection close even when the
-effect fails:
+The appender buffers rows and commits them on `flush`. `client.withAppender`
+is the supported entry point: it leases a connection from the client's
+`connectionStrategy`, records a `duckdb.appender` span, and closes the appender
+when the callback returns, fails or is interrupted.
 
 ```ts
-import { DuckdbAppender, DuckdbClient } from "@effect/sql-duckdb"
+import { DuckdbClient } from "@effect/sql-duckdb"
 import { Effect } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 
@@ -91,13 +94,14 @@ export const program = Effect.scoped(
     const sql = yield* DuckdbClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
     yield* sql`create table people (id integer, name varchar)`
 
-    // The Appender is scoped: it opens a dedicated connection and flushes when
-    // the scope closes, even if the effect fails. Rows are positional;
-    // `undefined` appends the column default and `null` appends NULL.
-    const appender = yield* DuckdbAppender.fromInstance(sql.instance, "people")
-    yield* appender.append([1, "Ada"])
-    yield* appender.appendAll([[2, "Bob"], [3, "Grace"]])
-    const flushed = yield* appender.flush
+    // Rows are positional: index i is column i. `undefined` appends the column
+    // default, `null` appends NULL. The appender flushes on close.
+    const flushed = yield* sql.withAppender("people", (appender) =>
+      Effect.gen(function*() {
+        yield* appender.append([1, "Ada"])
+        yield* appender.appendAll([[2, "Bob"], [3, "Grace"]])
+        return yield* appender.flush
+      }))
 
     const rows = yield* sql`select id, name from people order by id`
     return { flushed, rows }
@@ -105,28 +109,34 @@ export const program = Effect.scoped(
 )
 ```
 
-Rows are positional. `undefined` appends the column default, `null` appends
-`NULL`, and each cell is validated against the column type before it reaches
-the buffer. The Appender has two constraints worth planning for:
+Inside `client.withTransaction` the appender uses the transaction's connection,
+so the rows commit or roll back with the transaction:
 
-- **An unread streaming result blocks appends on the same connection.**
-  The wrapper fails with `DuckdbAppenderError` reason `"OpenResult"` and tells
-  you to drain or close the result. `DuckdbAppender.fromInstance` uses its own
-  connection, so it is not affected by the SQL client's pool.
+```ts
+const committed = yield* sql.withTransaction(
+  sql.withAppender("people", (appender) => appender.append([4, "Linus"]))
+)
+```
+
+Two constraints are worth planning for:
+
+- **An unread streaming result blocks appends on the same connection.** The
+  wrapper fails with `DuckdbAppenderError` reason `"OpenResult"` and tells you
+  to drain or close the result.
 - **A failed flush discards the rows buffered since the last successful
   flush.** The error carries `pendingRows` and `rowsLost: true`, so the loss is
   reported, never silent. Rows already flushed stay committed.
 
-`makeAppender(connection, table)` wraps a connection you own;
-`withAppender(connection, table, f)` is the callback form and closes the
-appender as soon as `f` returns. `appendAll(rows)` appends a batch and returns
-how many rows it accepted.
+`appender.raw` and `appender.columnTypes` expose the native
+`@duckdb/node-api` handles for driver features the wrapper does not cover.
 
 ## `COPY ... FROM`
 
 `DuckdbCopy.copyFrom` treats the source path as a **bind parameter**, so a path
-coming from user input cannot change the statement. Format keywords and option
-keys are validated, and string option values are escaped as SQL literals:
+coming from user input cannot change the statement. The target table is
+compiled as an identifier, so `transformQueryNames` applies. Format keywords
+and option keys are validated, and string option values are escaped as SQL
+literals:
 
 ```ts
 import { DuckdbClient, DuckdbCopy } from "@effect/sql-duckdb"
@@ -157,6 +167,8 @@ export const program = Effect.scoped(
 )
 ```
 
-Omit `format` to let DuckDB infer it from the extension. `COPY TO` is not
-wrapped: use `sql.unsafe("copy (select ...) to ? (format parquet)", [path])`,
+`copyFrom` requires a `DuckdbClient`: the statement is DuckDB syntax, so a
+generic `SqlClient` for another dialect is rejected at the type level and at
+runtime. Omit `format` to let DuckDB infer it from the extension. `COPY TO` is
+not wrapped: use `sql.unsafe("copy (select ...) to ? (format parquet)", [path])`,
 which also binds the destination path.

@@ -3,8 +3,7 @@
 How `@effect/sql-duckdb` compiles a template, chooses between the prepared and
 unprepared paths, streams a result, and releases the connection. Verified
 against DuckDB 2.0.1 / `@duckdb/node-api` 2.0.1-r.1; the behavior is pinned by
-`test/Compiler.test.ts`, `test/PreparedStatements.test.ts` and
-`test/Streaming.test.ts`.
+`test/Statements.test.ts`, `test/Streaming.test.ts` and `test/Client.test.ts`.
 
 ## Compilation
 
@@ -29,7 +28,7 @@ on purpose, because DuckDB accepts SQLite's `?` placeholders, `RETURNING` and
 `sql.in`, `sql.onDialect`) then pick the branch that matches. As a consequence,
 `sql.onDialect` and `sql.onDialectOrElse` take their `sqlite` branch; a helper
 that emits SQLite-only syntax should be checked against DuckDB before use, and
-`test/Compiler.test.ts` pins the branch selection.
+`test/Statements.test.ts` pins the branch selection.
 
 DuckDB infers a placeholder's type from its context, and the driver uses that
 type when a JavaScript value needs one. Primitives (`number`, `boolean`,
@@ -54,10 +53,13 @@ Every execution member of the underlying `Connection` is implemented:
 | ---------------------------------- | ---------------------------------------------------------- |
 | `sql\`...\``                       | row objects in the configured representation               |
 | `sql\`...\`.values`                | row arrays, positionally matching the select list          |
-| `sql\`...\`.raw`                   | the native `DuckDBResultReader`                            |
+| `sql\`...\`.raw`                   | the native `DuckDBResultReader`, which the caller must close |
 | `sql\`...\`.stream`                | a lazy `Stream` of row objects, one native chunk at a time |
 | `sql.unsafe(...).unprepared`       | row objects from an unprepared statement or script         |
 | `sql.unsafe(...).valuesUnprepared` | row arrays from an unprepared statement                    |
+
+The `.raw` reader is not managed by the client: read it and call `closeSync()`
+when done, or use one of the row-returning members, which close it for you.
 
 Results use the same `resultRepresentation` (`js`, `json` or `raw`) on every
 path, including the stream. Column names are deduplicated the same way
@@ -124,7 +126,52 @@ while `executeUnprepared` accepts a parameterless script and returns the last
 statement's result.
 
 Questions about a specific execution member belong with the behavior tests:
-`test/Parameters.test.ts` for `?` and `$n` binds,
-`test/PreparedStatements.test.ts` for the prepare-once contract,
-and `test/Streaming.test.ts` for chunking, early stop and
+`test/Statements.test.ts` for `?` and `$n` binds and the prepare-once
+contract, and `test/Streaming.test.ts` for chunking, early stop and
 interruption.
+
+## Name transforms and spans
+
+`DuckdbClientConfig` has three options for adapting statements to an
+application's conventions and tracing:
+
+- `transformQueryNames` renames identifiers before they are rendered. It
+  applies to template statements (including `sql.insert` and `sql.update`),
+  `client.insertQuery` (table, columns, `ON CONFLICT` targets and the
+  `RETURNING` list) and the target table of `DuckdbCopy.copyFrom`.
+- `transformResultNames` renames result columns after a row is read. It applies
+  to template queries, unprepared statements, streams and the rows
+  `insertQuery` returns for `RETURNING`.
+- `spanAttributes` adds attributes to every statement span. The client already
+  sets `db.system.name` (`"duckdb"`) and `db.namespace` (the filename); a key
+  provided here overrides them.
+
+The exceptions are deliberate. Neither transform rewrites text passed to
+`sql.unsafe`, which is emitted verbatim and is the escape hatch for SQL the
+compiler does not build. Calls made directly on `client.instance` bypass the
+client's compiler, spans and connection strategy. `.values` returns positional
+arrays, so result names do not apply, and `.raw` returns the driver's native
+reader.
+
+```ts
+import { DuckdbClient } from "@effect/sql-duckdb"
+import { Effect } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+
+const program = Effect.gen(function*() {
+  const sql = yield* DuckdbClient.make({
+    filename: ":memory:",
+    // Instances keep camelCase; statements address the snake_case columns.
+    transformQueryNames: (name) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
+    transformResultNames: (name) => name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+    spanAttributes: { "service.name": "reports" }
+  })
+
+  yield* sql`create table people (first_name varchar)`
+  yield* sql`insert into people values (${"Ada"})`
+
+  // The identifier segment renders as `"first_name"` in SQL, and the result
+  // key is mapped back to `firstName`.
+  return yield* sql<{ readonly firstName: string }>`select ${sql("firstName")} from ${sql("people")}`
+}).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+```

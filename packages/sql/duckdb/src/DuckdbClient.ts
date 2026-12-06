@@ -242,8 +242,37 @@ export interface DuckdbClientConfig {
    * binding and execution path are identical in all three modes.
    */
   readonly resultRepresentation?: "js" | "json" | "raw" | undefined
+  /**
+   * Attributes added to every statement span this client records.
+   *
+   * **Details**
+   *
+   * `db.system.name` (`"duckdb"`) and `db.namespace` (the filename) are always
+   * set; a key provided here overrides them.
+   */
   readonly spanAttributes?: Record<string, unknown> | undefined
+  /**
+   * Renames result columns after a row has been read.
+   *
+   * **Details**
+   *
+   * Applies to every row-returning path: template queries, unprepared
+   * statements, streams and the rows `insertQuery` returns for `RETURNING`.
+   * It does not apply to `.values` (arrays have no column names) or `.raw`
+   * (the driver's native reader).
+   */
   readonly transformResultNames?: ((str: string) => string) | undefined
+  /**
+   * Renames identifiers before they are rendered into SQL.
+   *
+   * **Details**
+   *
+   * Applies to template statements (including `sql.insert` and `sql.update`),
+   * `client.insertQuery` (table, columns, `ON CONFLICT` targets and
+   * `RETURNING`) and the target table of `DuckdbCopy.copyFrom`. It does not
+   * rewrite text passed to `sql.unsafe`, which is emitted verbatim, nor calls
+   * made directly on `client.instance`.
+   */
   readonly transformQueryNames?: ((str: string) => string) | undefined
 }
 
