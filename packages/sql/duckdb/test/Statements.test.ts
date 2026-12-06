@@ -141,8 +141,7 @@ describe("execution", () => {
           [{ total: 1n }]
         )
 
-        // Semicolons inside literals, comments, quoted identifiers and
-        // E-strings are not statement separators.
+        // Semicolons inside literals, comments, quoted identifiers and E-strings are not separators.
         for (
           const statement of [
             "select ';' as value",

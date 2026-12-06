@@ -28,8 +28,7 @@ describe("streaming", () => {
   it.effect("stops early without materializing and releases the connection", () =>
     withClient((client) =>
       Effect.gen(function*() {
-        // 100 million rows cannot be materialized, so taking three proves the
-        // stream reads chunk by chunk and closes the native result early.
+        // 100 million rows cannot be materialized, so taking three proves the stream reads chunk by chunk.
         const rows = yield* client`select * from range(100000000)`.stream.pipe(Stream.take(3), Stream.runCollect)
         assert.deepStrictEqual(Array.from(rows), [{ range: 0n }, { range: 1n }, { range: 2n }])
         assertRows(yield* client`select 42 as answer`, [{ answer: 42 }])

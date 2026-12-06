@@ -22,9 +22,9 @@
  * pass `connectionStrategy` to swap in another policy, such as
  * `pooledConnections`.
  *
- * Connection leasing lives in `DuckdbPool`; this module only wires the driver.
- * The connection adapter, the attach statement builder and the appender
- * wrapper are internal.
+ * Connection leasing lives in `DuckdbPool`; construction lives in
+ * `internal/make.ts`. The connection adapter, the attach statement builder and
+ * the appender wrapper are internal.
  *
  * @stability unstable
  * @since 4.0.0
@@ -37,24 +37,11 @@ import * as Layer from "effect/Layer"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import * as Client from "effect/sql/SqlClient"
-import { SqlError, UnknownError } from "effect/sql/SqlError"
-import * as Statement from "effect/sql/Statement"
+import type { SqlError } from "effect/sql/SqlError"
 import type { DuckdbAppender, DuckdbAppenderError } from "./DuckdbAppender.ts"
-import { insertQuery as compileInsert } from "./DuckdbInsert.ts"
+import type { DuckdbClientConfig } from "./DuckdbClientConfig.ts"
 import type { DuckdbInsertOptions } from "./DuckdbInsert.ts"
-import type { DuckdbConnectionStrategy } from "./DuckdbPool.ts"
-import { serializedConnections } from "./DuckdbPool.ts"
-import { withClientAppender } from "./internal/appender.ts"
-import { attachStatement, type DuckdbAttachConfig } from "./internal/attach.ts"
-import { classifyError } from "./internal/classify.ts"
-import { attachCompiler, makeCompiler } from "./internal/compiler.ts"
-import { compileAndRun } from "./internal/execute.ts"
-import { acquire as acquireInstance, instanceOptions } from "./internal/instance.ts"
-
-const ATTR_DB_SYSTEM_NAME = "db.system.name"
-const ATTR_DB_NAMESPACE = "db.namespace"
-
-const DEFAULT_FILENAME = ":memory:"
+import { makeClient } from "./internal/make.ts"
 
 /**
  * Unique runtime identifier used to tag `DuckdbClient` values.
@@ -143,138 +130,24 @@ export const DuckdbClient = Context.Service<DuckdbClient, DuckdbClient & Client.
   "@effect/sql-duckdb/DuckdbClient"
 )
 
-/**
- * Configuration for creating a DuckDB client, combining
- * `@duckdb/node-api` instance options with optional Effect-side span
- * attributes and query/result name transforms.
- *
- * @stability unstable
- * @category models
- * @since 4.0.0
- */
-export interface DuckdbClientConfig {
+export {
   /**
-   * Database file path, or `":memory:"` to keep the database in memory
-   * (default: `":memory:"`). File paths are opened through the process-wide
-   * instance cache, so clients for the same path share one `DuckDBInstance`
-   * while they are open; the cache key includes the instance configuration
-   * below, and two open clients that disagree on it fail instead of opening
-   * the file twice. In-memory databases are never shared.
-   */
-  readonly filename?: string | undefined
-  /**
-   * Raw DuckDB instance configuration. Keys and values follow DuckDB's
-   * configuration, such as `"memory_limit"` or `"temp_directory"`.
+   * Configuration for creating a DuckDB client, combining
+   * `@duckdb/node-api` instance options with optional Effect-side span
+   * attributes and query/result name transforms.
    *
    * **Details**
    *
-   * These options are part of the instance configuration: while one client has
-   * a file open, a client for the same file may not pass different values.
+   * Each field documents whether it is part of the instance configuration (the
+   * cache key that DuckDB allows only one value of per file) or an Effect-side
+   * option. See `DuckdbClientConfig` for the full per-field description.
+   *
+   * @stability unstable
+   * @category models
+   * @since 4.0.0
    */
-  readonly options?: Record<string, string> | undefined
-  /**
-   * Worker threads used by the instance, mapped to the DuckDB `threads`
-   * option. Overrides the same key in `options`.
-   *
-   * **Details**
-   *
-   * Part of the instance configuration: two open clients for one file cannot
-   * disagree on it.
-   */
-  readonly threads?: number | undefined
-  /**
-   * Opens the database read-only, mapped to the DuckDB `access_mode` option
-   * (`READ_ONLY` or `READ_WRITE`). Overrides the same key in `options`.
-   *
-   * **Details**
-   *
-   * Part of the instance configuration: two open clients for one file cannot
-   * disagree on it.
-   */
-  readonly readOnly?: boolean | undefined
-  /**
-   * Storage format compatibility version, mapped to the DuckDB
-   * `storage_compatibility_version` option. Overrides the same key in
-   * `options`.
-   *
-   * **Details**
-   *
-   * Part of the instance configuration: two open clients for one file cannot
-   * disagree on it.
-   */
-  readonly storageCompatibilityVersion?: string | undefined
-  /**
-   * Skip the startup ping (default: `false`). Set to `true` to build the
-   * client without running a statement and handle connection failures per
-   * statement.
-   */
-  readonly disableInitialPing?: boolean | undefined
-  /**
-   * Connection policy used by this client. Defaults to
-   * {@link serializedConnections}: one connection per client, serialized across
-   * statements.
-   */
-  readonly connectionStrategy?: DuckdbConnectionStrategy | undefined
-  /**
-   * Databases attached to the instance when the client starts, after the
-   * instance opens and before the initial ping. Each entry runs one `ATTACH`
-   * statement, so the catalogs are ready for the first user statement and are
-   * shared by every connection the strategy leases.
-   *
-   * **Details**
-   *
-   * A failure to attach fails client construction with the same `SqlError`
-   * reason DuckDB reported, under a message naming the alias.
-   */
-  readonly attach?: ReadonlyArray<DuckdbAttachConfig> | undefined
-  /**
-   * Row representation for query results (default: `"js"`).
-   *
-   * **Details**
-   *
-   * - `"js"`: `getRowObjectsJS`, JavaScript built-ins such as `Date`, `bigint`
-   *   and `Uint8Array` (`DECIMAL` is a `number`).
-   * - `"json"`: `getRowObjectsJson`, JSON-safe strings for values that have no
-   *   lossless JSON form, such as `BIGINT`, `DECIMAL` and timestamps.
-   * - `"raw"`: `getRowObjects`, specialized `DuckDB*Value` wrappers.
-   *
-   * The choice only affects how a result is read; the SQL text, parameter
-   * binding and execution path are identical in all three modes.
-   */
-  readonly resultRepresentation?: "js" | "json" | "raw" | undefined
-  /**
-   * Attributes added to every statement span this client records.
-   *
-   * **Details**
-   *
-   * `db.system.name` (`"duckdb"`) and `db.namespace` (the filename) are always
-   * set; a key provided here overrides them.
-   */
-  readonly spanAttributes?: Record<string, unknown> | undefined
-  /**
-   * Renames result columns after a row has been read.
-   *
-   * **Details**
-   *
-   * Applies to every row-returning path: template queries, unprepared
-   * statements, streams and the rows `insertQuery` returns for `RETURNING`.
-   * It does not apply to `.values` (arrays have no column names) or `.raw`
-   * (the driver's native reader).
-   */
-  readonly transformResultNames?: ((str: string) => string) | undefined
-  /**
-   * Renames identifiers before they are rendered into SQL.
-   *
-   * **Details**
-   *
-   * Applies to template statements (including `sql.insert` and `sql.update`),
-   * `client.insertQuery` (table, columns, `ON CONFLICT` targets and
-   * `RETURNING`) and the target table of `DuckdbCopy.copyFrom`. It does not
-   * rewrite text passed to `sql.unsafe`, which is emitted verbatim, nor calls
-   * made directly on `client.instance`.
-   */
-  readonly transformQueryNames?: ((str: string) => string) | undefined
-}
+  type DuckdbClientConfig
+} from "./DuckdbClientConfig.ts"
 
 /**
  * Creates a `DuckdbClient` from a configuration.
@@ -294,116 +167,10 @@ export interface DuckdbClientConfig {
 export const make = (
   options: DuckdbClientConfig
 ): Effect.Effect<DuckdbClient & Client.SqlClient, SqlError, Scope.Scope | Reactivity.Reactivity> =>
-  Effect.gen(function*() {
-    // Validating the attach configuration is part of construction, so a bad
-    // entry fails with a `SqlError` on the effect's error channel instead of
-    // becoming a defect inside the layer. `attachStatement` still throws for
-    // direct callers.
-    const attachments = yield* Effect.forEach(
-      options.attach ?? [],
-      (config) =>
-        Effect.try({
-          try: () => ({ alias: config.alias, statement: attachStatement(config) }),
-          catch: (cause) =>
-            new SqlError({
-              reason: new UnknownError({
-                message: cause instanceof Error ? cause.message : String(cause),
-                operation: "attach",
-                cause
-              })
-            })
-        })
-    )
-    const filename = options.filename ?? DEFAULT_FILENAME
-    const instanceConfiguration = instanceOptions(options)
-    const compiler = makeCompiler(options.transformQueryNames)
-    const spanAttributes = {
-      [ATTR_DB_SYSTEM_NAME]: "duckdb",
-      [ATTR_DB_NAMESPACE]: filename,
-      ...options.spanAttributes
-    }
-    const transformRows = options.transformResultNames
-      ? Statement.defaultTransforms(options.transformResultNames).array
-      : undefined
-
-    const instanceLease = yield* Effect.acquireRelease(
-      acquireInstance(filename, instanceConfiguration),
-      (lease) => Effect.sync(lease.release)
-    )
-    const instance = instanceLease.instance
-
-    const provider = yield* (options.connectionStrategy ?? serializedConnections)(instance, {
-      resultRepresentation: options.resultRepresentation
-    })
-
-    if (attachments.length > 0 || options.disableInitialPing !== true) {
-      yield* Effect.scoped(
-        provider.acquirer.pipe(
-          Effect.flatMap((connection) =>
-            Effect.gen(function*() {
-              for (const attachment of attachments) {
-                yield* connection.executeUnprepared(attachment.statement, [], undefined).pipe(
-                  Effect.mapError((error) => attachFailure(attachment.alias, error))
-                )
-              }
-              if (options.disableInitialPing !== true) {
-                yield* connection.executeUnprepared("select 1", [], undefined)
-              }
-            })
-          )
-        )
-      )
-    }
-
-    const client = yield* Client.make({
-      driver: "duckdb",
-      acquirer: provider.acquirer,
-      borrower: provider.borrower,
-      ...(provider.transactionAcquirer === undefined ? {} : { transactionAcquirer: provider.transactionAcquirer }),
-      onCommitFailure: provider.onCommitFailure,
-      compiler,
-      // DuckDB has no `SAVEPOINT`, so a nested transaction joins the one
-      // already open in this fiber instead: the body runs on the same
-      // connection, commits nothing on its own, and a failure propagates to the
-      // outer level, which rolls the whole transaction back.
-      transactionNesting: "join",
-      spanAttributes: Object.entries(spanAttributes),
-      transformRows
-    })
-
-    attachCompiler(client, compiler)
-
-    return Object.assign(client, {
-      [TypeId]: TypeId as TypeId,
-      config: options,
-      instance,
-      insertQuery: <A extends object = Record<string, unknown>>(insertOptions: DuckdbInsertOptions) =>
-        compileAndRun<A>(client, "insert", () => compileInsert(insertOptions, compiler)),
-      withAppender: <A, E, R>(
-        table: string,
-        f: (appender: DuckdbAppender) => Effect.Effect<A, E, R>
-      ) =>
-        withClientAppender({
-          client,
-          acquirer: provider.acquirer,
-          spanAttributes,
-          table,
-          f
-        })
-    })
-  })
-
-const attachFailure = (alias: string, error: SqlError): SqlError => {
-  const cause = (error.reason as { readonly cause?: unknown }).cause
-  return new SqlError({
-    reason: classifyError(
-      cause ?? error,
-      `DuckdbClient: Failed to attach database "${alias}"`,
-      "connect",
-      "unknown"
-    )
-  })
-}
+  Effect.map(
+    makeClient(options),
+    (client) => Object.assign(client, { [TypeId]: TypeId }) as DuckdbClient & Client.SqlClient
+  )
 
 /**
  * Provides both `DuckdbClient` and generic `SqlClient` services from a
