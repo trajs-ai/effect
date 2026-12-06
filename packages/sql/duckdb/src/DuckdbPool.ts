@@ -1,27 +1,8 @@
 /**
- * Connection leasing for DuckDB clients.
- *
- * **Details**
- *
- * A strategy opens connections from one `DuckDBInstance` and hands them to the
- * generic `SqlClient` as an acquirer (scope-bound) and a borrower
- * (use-and-release).
- *
- * DuckDB allows concurrent readers but serializes writers per file, and its
- * result streams keep a connection busy until they are drained, so the default
- * strategy is a single serialized connection. A pool is available for read-heavy
- * workloads but cannot make writes concurrent on the same database file.
- *
- * DuckDB has no query that reports whether a connection is inside a
- * transaction, so neither strategy declares a transaction-state predicate. The
- * generic SQL client then cleans up with an unconditional `ROLLBACK`, treating
- * DuckDB's "no transaction is active" as the clean case, instead of acting on a
- * state the driver would have had to guess from the SQL text.
- *
- * Both strategies reuse the generic SQL client facilities instead of keeping a
- * private lease queue: {@link serializedConnections} delegates to
- * `Client.makeSqliteAcquirers`, and {@link pooledConnections} leases from the
- * core `Pool`.
+ * Connection leasing strategies for DuckDB clients. DuckDB serializes writers
+ * per file, and a streaming result keeps its connection busy until it is
+ * drained, so the default strategy is one serialized connection; a pool only
+ * helps read-heavy workloads.
  *
  * @stability unstable
  * @since 4.0.0
@@ -41,30 +22,21 @@ import type { DuckdbConnection } from "./internal/connection.ts"
 import type { DuckdbResultRepresentation } from "./internal/representations.ts"
 
 /**
- * The connection leasing and transaction-recovery facilities a DuckDB client
- * needs, produced from one `DuckDBInstance`.
- *
- * **Details**
- *
- * DuckDB does not report transaction state, so the provider cannot say whether
- * a connection is inside a transaction. `onCommitFailure` is the only recovery
- * point: it runs on the transaction's connection after `COMMIT` fails, rolls it
- * back, and treats DuckDB's "no transaction is active" answer as success.
+ * The connection leasing and transaction-recovery facilities a client needs,
+ * produced from one `DuckDBInstance`.
  *
  * @internal
- * @since 4.0.0
  */
 interface DuckdbConnectionProvider {
   readonly acquirer: Acquirer
   readonly borrower: Borrower
   /**
-   * Acquirer used to start a top-level transaction. Defaults to `acquirer`.
+   * Acquirer used to start a top-level transaction; defaults to `acquirer`.
    */
   readonly transactionAcquirer?: Acquirer | undefined
   /**
-   * Recovery run on the transaction's connection when `COMMIT` fails. It rolls
-   * the connection back unconditionally; "no transaction is active" means there
-   * was nothing to roll back. Any other failure invalidates the connection.
+   * Recovery run on the transaction's connection when `COMMIT` fails: it rolls
+   * the connection back, and any failure invalidates it.
    */
   readonly onCommitFailure?: ((connection: Connection) => Effect.Effect<void, SqlError>) | undefined
 }
@@ -91,8 +63,8 @@ export type DuckdbConnectionStrategy = (
  */
 export interface DuckdbConnectionStrategyOptions {
   /**
-   * Row representation read by the connections this strategy opens. Defaults
-   * to `"js"`; the client passes its own configuration here.
+   * Row representation read by the connections this strategy opens (default:
+   * `"js"`).
    */
   readonly resultRepresentation?: "js" | "json" | "raw" | undefined
 }
@@ -100,8 +72,8 @@ export interface DuckdbConnectionStrategyOptions {
 /**
  * The core acquirer reused by {@link serializedConnections} describes a
  * connection it had to poison as a "SQLite" connection. DuckDB users must not
- * see another driver's brand, so the same failure is re-labelled here with the
- * driver's own message and the core cause is preserved.
+ * see another driver's brand, so the failure is re-labelled with a DuckDB
+ * message and the core cause is preserved.
  */
 const CORE_POISON_MESSAGE = "SQLite connection cannot be reused after failed COMMIT cleanup"
 
@@ -144,20 +116,10 @@ const rollback = (connection: Connection): Effect.Effect<void, SqlError> =>
   )
 
 /**
- * Connection strategy that opens one connection and serializes every
- * statement, transaction and reserved connection through it.
- *
- * **Details**
- *
- * The lease is `Client.makeSqliteAcquirers` over a one-permit semaphore. No
- * `isTransaction` predicate is passed because DuckDB cannot answer one: the
- * strategy inherits the generic fallback, which rolls back after a failed
- * `COMMIT` and counts "no transaction is active" as clean. A cleanup failure
- * poisons the connection instead of silently handing it out.
- *
- * The single connection is a session. A raw `BEGIN` through the client is the
- * caller's to close, and later statements intentionally continue it; transactions
- * that need automatic cleanup go through `withTransaction`.
+ * Connection strategy that opens one connection and serializes every statement,
+ * transaction and reserved connection through it. The connection is a session: a
+ * raw `BEGIN` is the caller's to close and later statements continue it, so
+ * transactions that need automatic cleanup go through `withTransaction`.
  *
  * @stability unstable
  * @category constructors
@@ -187,33 +149,16 @@ export const serializedConnections: DuckdbConnectionStrategy = (
 
 /**
  * Connection strategy that opens up to `size` connections and leases one per
- * statement; transactions hold a connection for their whole duration. DuckDB
- * allows concurrent readers, but concurrent writers on one file conflict, so
- * a pool is only useful for read-heavy workloads.
+ * statement; a transaction holds its connection for its whole duration. Idle
+ * connections are reclaimed after 60 seconds of use.
  *
  * **Details**
  *
- * Leasing comes from the core `Pool.makeWithTTL`: connections are exclusive
- * (one borrower at a time), idle connections are reclaimed after 60 seconds of
- * use, and a failed `COMMIT` rollback invalidates the connection instead of
- * returning it to the pool.
- *
- * A borrow cannot continue a transaction the previous borrower opened: the
- * lease ends with the statement, so the caller has no way to reach the same
- * connection again. Before every lease the strategy therefore rolls the
- * connection back, accepting "no transaction is active". This is the pool's
- * explicit answer to the fact that DuckDB cannot report transaction state; it
- * also stops a script that leaves a transaction open from contaminating the
- * next borrower. Transactions inside one Effect flow are unaffected because
- * `withTransaction` holds its connection for the whole transaction.
- *
- * There is no other health check, and the pool cannot make writes concurrent
- * on one file.
- *
- * The size is validated when the client builds its strategy, not when the
- * strategy value is created: an invalid size fails with a non-retryable
- * `SqlError` on the effect's error channel, like every other construction
- * failure, instead of throwing before the Effect exists.
+ * Each lease rolls the connection back first and accepts "no transaction is
+ * active", so a transaction left open by an earlier borrower cannot leak into
+ * the next one. A pool only helps read-heavy workloads, because DuckDB still
+ * serializes writes per file. An invalid `size` fails with a non-retryable
+ * `SqlError` on the effect's error channel.
  *
  * @stability unstable
  * @category constructors
@@ -248,9 +193,9 @@ const makeConnectionPool = (
       timeToLiveStrategy: "usage"
     })
 
-    // Rolls a leased connection back before the next borrower sees it. A
-    // transaction opened by an earlier statement or script cannot be continued
-    // through a different lease, so it must not be inherited.
+    // Rolls a leased connection back before the next borrower sees it: a
+    // transaction opened by an earlier statement cannot be continued through a
+    // different lease, so it must not be inherited.
     const reset = (connection: DuckdbConnection) => rollback(connection).pipe(Effect.as(connection))
 
     return identity<DuckdbConnectionProvider>({

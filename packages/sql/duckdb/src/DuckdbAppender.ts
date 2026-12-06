@@ -1,29 +1,13 @@
 /**
- * The row contract for the DuckDB Appender bulk-write API.
+ * The appender contract for DuckDB bulk writes. Use `client.withAppender` to
+ * obtain one. Rows are positional: index `i` is column `i`, `undefined` appends
+ * the column default and `null` appends `NULL`.
  *
  * **Details**
  *
- * The Appender writes rows into a per-table buffer and commits them on
- * `flush`, which is the fastest way to append large batches. Rows are
- * positional: index `i` is column `i`, `undefined` appends the column default
- * and `null` appends `NULL`.
- *
- * The supported entry point is `client.withAppender(table, f)`: the client
- * leases a connection from its `connectionStrategy`, opens a span, and closes
- * the appender at the end of the scope, so an append inside
- * `client.withTransaction` is part of that transaction. The wrapper itself is
- * internal; this module publishes only the appender it hands to `f` and the
- * failure it raises.
- *
- * Two constraints drive the design:
- *
- * - An unread streaming result blocks appends on the same connection. The
- *   wrapper reports that as {@link DuckdbAppenderError} with reason
- *   `"OpenResult"` instead of a generic driver error.
- * - A failed flush can drop every row buffered since the last successful
- *   flush. On a flush failure the wrapper discards the buffer and reports the
- *   number of rows in `pendingRows` with `rowsLost: true`, so the loss is never
- *   silent.
+ * An unread streaming result on the same connection makes appends fail with
+ * reason `"OpenResult"`, and a failed flush discards the buffer and reports the
+ * loss through `rowsLost`.
  *
  * @stability unstable
  * @since 4.0.0
@@ -51,15 +35,7 @@ type DuckdbAppenderErrorReason =
 
 /**
  * Failure raised by the appender. `pendingRows` is the number of rows buffered
- * when the failure happened and `rowsLost` states whether the wrapper had to
- * discard them.
- *
- * **Details**
- *
- * `reason` separates the cases a caller can act on: an unread streaming result
- * (`"OpenResult"`), a row with the wrong arity (`"ColumnCount"`), a value the
- * column type rejects (`"InvalidValue"`) and a write that had to drop buffered
- * rows (`rowsLost`). The message keeps the table name and the engine's text.
+ * when the failure happened and `rowsLost` reports whether they were discarded.
  *
  * @stability unstable
  * @category errors
@@ -85,23 +61,10 @@ export class DuckdbAppenderError extends Data.TaggedError("DuckdbAppenderError")
 type DuckdbAppenderRow = ReadonlyArray<unknown>
 
 /**
- * The wrapped appender handed to `client.withAppender`.
- *
- * **When to use**
- *
- * Use when you bulk-write rows: `client.withAppender` hands you one. It never
- * escapes the callback, and holding it afterwards only yields
- * `DuckdbAppenderError` with reason `"Closed"`.
- *
- * **Details**
- *
- * Every method is an `Effect` with `DuckdbAppenderError` on the error channel.
- * `append` buffers one row, `appendAll` buffers a batch and returns how many
- * rows it accepted, `flush` commits the buffer, `clear` discards it and
- * `close` flushes and closes. `pendingRows()` reports the buffered count.
- *
- * `raw` and `columnTypes` are the native `@duckdb/node-api` handles, for
- * driver features the wrapper does not expose.
+ * The wrapped appender handed to `client.withAppender`. It never escapes the
+ * callback, and holding it afterwards only yields a `DuckdbAppenderError` with
+ * reason `"Closed"`; `raw` and `columnTypes` are the native
+ * `@duckdb/node-api` handles for features the wrapper does not expose.
  *
  * @stability unstable
  * @category models
